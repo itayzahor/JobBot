@@ -882,6 +882,29 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   (`<id>.draft.json`) keep the old wording on purpose, as a record of what the AI produced. Sent
   resumes are frozen PDFs and didn't change.
 
+## Personal website (`site/itayzahor/`) - a separate git repo inside this folder
+The user's personal site (TanStack Start + React, built with Lovable) was moved here on 2026-11-23
+so both projects can be worked on in one place. It is **its own git repo** with its own `.git`
+and remote (`github.com/itayzahor/itayzahor`, branch `main`) - run git commands for it from
+inside `site/itayzahor/`, never from the JobBot root.
+- **A git submodule of JobBot** (user wanted it visible as part of the project, not gitignored):
+  JobBot's repo stores only a pointer to a site commit (`.gitmodules` + the `site/itayzahor`
+  entry). After site commits are pushed, JobBot shows the pointer as modified - commit it when
+  JobBot should point at the newer site version. A fresh clone needs
+  `git clone --recurse-submodules` (or `git submodule update --init`) to get the site's files.
+- **Lovable-synced:** Lovable is connected to that GitHub repo, not to a folder on disk, so moving
+  it changed nothing for Lovable. Pushes to `main` show up in the Lovable editor, and edits made in
+  Lovable come down with `git pull`. **Never force-push, rebase, amend or squash pushed commits**
+  there - it rewrites Lovable's history and the user loses their project history (see the
+  site's `AGENTS.md`). Keep `main` in a working state.
+- **Why it's here (plan, not built yet):** JobBot stays the single source of truth for project
+  content and the main resume. A planned `scripts/publish_site.py` will merge `blocks.json` with a
+  new `data/portfolio/projects.json` (portfolio-only text, written once from `profile.md` and
+  reviewed - the profile has private details that must not go public) and copy the result,
+  screenshots and `data/resume/main.pdf` (-> `public/Itay_Zahor.pdf`) into the site. The site's
+  React code renders portfolio pages from that JSON. Preview with `npm run dev` in the site before
+  the user pushes.
+
 ## To do
 - **Duplicate detection doesn't work well** (user report, 2026-11-14): the same job still shows up
   more than once on the dashboard. Not investigated yet. Places to look: the URL-hash dedup in

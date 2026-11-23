@@ -1,0 +1,3 @@
+[submodule "site/itayzahor"]
+	path = site/itayzahor
+	url = https://github.com/itayzahor/itayzahor.git
