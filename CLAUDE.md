@@ -871,6 +871,16 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   "## Resume". Build order (user's call: screens before the agent, so they're tested on the main
   resume first): content file -> Main Resume editor page -> per-job resume editor -> tailoring
   agent that fills the editor with a draft -> feedback review / eval set from saved edits.
+- **JobBot's own resume block now covers the tailoring agent** (2026-11-23). New 7th bullet: "Built
+  an AI agent that tailors my resume to each job, choosing projects and skills from approved content
+  to fit one page." The main resume had only 1.8 mm free, so there was no room to add a line: three
+  3-line bullets (eval harness, dashboard, MCP server) were shortened to 2 lines each. All 7 are now
+  2 lines (14 total, was 15), leaving 7.1 mm free. Measured by rendering each wording option, not by
+  counting words. Skills added to the JobBot block: Playwright, JavaScript, HTML/CSS (HTML/CSS is new
+  in the pool, under Frontend). Of these, only JavaScript is a filler; Playwright and HTML/CSS
+  appear only when a posting asks for them (user's choice). Earlier per-job AI drafts
+  (`<id>.draft.json`) keep the old wording on purpose, as a record of what the AI produced. Sent
+  resumes are frozen PDFs and didn't change.
 
 ## To do
 - **Duplicate detection doesn't work well** (user report, 2026-11-14): the same job still shows up
