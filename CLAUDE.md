@@ -897,13 +897,94 @@ inside `site/itayzahor/`, never from the JobBot root.
   Lovable come down with `git pull`. **Never force-push, rebase, amend or squash pushed commits**
   there - it rewrites Lovable's history and the user loses their project history (see the
   site's `AGENTS.md`). Keep `main` in a working state.
-- **Why it's here (plan, not built yet):** JobBot stays the single source of truth for project
-  content and the main resume. A planned `scripts/publish_site.py` will merge `blocks.json` with a
-  new `data/portfolio/projects.json` (portfolio-only text, written once from `profile.md` and
-  reviewed - the profile has private details that must not go public) and copy the result,
-  screenshots and `data/resume/main.pdf` (-> `public/Itay_Zahor.pdf`) into the site. The site's
-  React code renders portfolio pages from that JSON. Preview with `npm run dev` in the site before
-  the user pushes.
+- **Portfolio (built 2026-11-23..26, uncommitted until the page is ready):** JobBot stays the
+  single source of truth for project content and the main resume. `scripts/publish_site.py` merges
+  `portfolio/projects.json` (public, committed - written from `profile.md` but reviewed, since the
+  profile has private details) with `data/resume/blocks.json` (name, bullets, skills), copies the
+  media each project names from `portfolio/media/<id>/` to the site's `public/portfolio-media/<id>/`
+  (not `/projects/` - that's the page route), and `data/resume/main.pdf` -> `public/Itay_Zahor.pdf`.
+  It validates first (dates, sizes, every referenced media file exists) and writes nothing on a
+  problem. Preview with `npm run dev` in the site before the user pushes.
+  - `/projects` cards follow the project's size (`cardTier`: xlarge/xxlarge/large = big, medium,
+    small). Cards are text only - tagline + bullets + skills (6/4/3) + Read the full story + GitHub
+    (when public); no summary paragraph, no demo/diagram/stat (tried and dropped 2026-11-30: user
+    wants the features, like the resume). Bullets = the project's own `card_lines` (what the product
+    does for a user - ScanMate's, since its resume bullets are about how it was built), else its
+    resume bullets from `blocks.json` (`card_bullets` picks indices - Job Bot shows 4 of 7), else
+    its first `features`; max 4 on big
+    cards, 3 otherwise. `card_emphasis` lists phrases bolded in dark rust; `publish_site.py` refuses
+    a phrase that isn't on the card. Big cards are widest with the accent bar; small are narrower.
+    On the desktop reel a big card's stop is 82vh, medium 64vh, small 46vh.
+  - `publish_site.py` copies only changed media and deletes only stale files - it used to wipe and
+    re-copy every folder, and a long-running Vite dev server then 404'd one project's files.
+  - `/projects`: wide screens scroll vertically with a pinned side timeline, reels-style (a wheel
+    handler moves exactly one card per gesture and ignores trackpad momentum until it stops for
+    120 ms; the move is its own 320 ms ease-out, with CSS snapping paused while it runs, since the
+    browser's "smooth" felt slow; CSS `snap-mandatory` covers keyboard/scrollbar; off below 640px height and for search
+    results - plain CSS snapping alone snapped small wheel ticks back to the same card); under 1024px a top
+    timeline + left/right swipe between cards. Per project: `start`, `end` (null = ongoing),
+    `size`, `featured`, optional `short_name`. `size` (small/medium/large/xlarge/xxlarge - JobBot is
+    xlarge, ScanMate xxlarge) sets the timeline dot's diameter (8/14/24/80/96 px, x0.55 on phones)
+    and its shade on one orange ramp, light for small to near-black rust for the biggest. An optional
+    per-project `dot` (fraction of the biggest dot) overrides the tier's diameter without changing
+    the card tier - Cancer Atlas and Video Platform 0.6, Arkanoid 0.4 (user, 2026-11-30: size = build time, a semester outweighs a week; cards follow it too - Arkanoid has a medium card, but Desktop Dictation keeps its medium card despite one week, as the paid contract); the color
+    is blended along the ramp by diameter, so a bigger dot is always darker. A key
+    ("Bigger dot = longer build" - dot size means build time, user 2026-11-30; three sample dots) sits above the newest project and moves with the
+    side timeline: the text level with the top of Job Bot's card when that card is centered (measured
+    - card height, plus the sticky timeline's offset before it pins), then the three dots stacked on
+    the line, growing upward, then the line. On phones it's one row above the strip. The line runs
+    only from the newest project to the oldest. Year labels: anything ongoing or ending in the current year is under
+    "Now" - the current year never gets its own label. The
+    timeline strips use `overflow: clip`, not `hidden`: clicking a name focuses its button, and the
+    browser used to scroll a `hidden` box to it, knocking the timeline out of line with the cards.
+  - `/projects/<id>` is one template of optional blocks, in this order: overview (`summary`,
+    `features`, `demo` looping video + YouTube link), `screens`, `architecture` (client + services
+    with link labels, optional `store`/`parts`), `challenges` (problem / what I did / `steps` /
+    `after` / `result` / `images`), `stats`, then the resume bullets + skills. Old free-form
+    `sections` still render for projects not converted yet. ScanMate is the first converted one;
+    its content was checked against the ScanMate2 code (YOLO decides moves, the change tracker only
+    triggers - `profile.md` had it reversed and was fixed).
+  - App screenshots showing the account picker, profile or friends list are left out (they show
+    emails and a friend's name).
+  - More blocks (2026-11-26): `status` (note above the summary), `pipeline` (linear steps +
+    "built on top" branches; shares the "How it's built" section with `architecture`),
+    `conversation` (chat transcript with tool calls), and per challenge `example` (made-up input ->
+    model JSON -> the deciding code) and `chart` (grouped bars on one 0-1 scale, table toggle;
+    two colors checked with the dataviz validator). The search indexes all of them.
+  - **JobBot's page: no tracker screenshots, ever** (user: a recruiter seeing your list of other
+    companies' jobs is weird) - its visuals are the pipeline, a worked example and the chat, all
+    with made-up companies (Acme Robotics), and the prompt-eval chart (ratios only, no counts).
+    The resume agent is shown on purpose (user: proud of it), framed by its guardrails - "can't
+    lie on it". Gmail agent: one line, no numbers. The chart's numbers are the 355-job round in
+    `qa/prompt_variants.py` SCORES.
+  - All four projects use the blocks now (2026-11-26). Claims were checked against each project's
+    repo/docs, but **the repos aren't the whole record**: Cancer Atlas's raw CDC data had 45M+ rows
+    before filtering (the repo only has the filtered 153,723), and on the video platform the user did
+    most of the Android work - the teammate was learning and did smaller parts, even though git
+    commit counts look close to even. Don't infer size or ownership from what's left in a repo; ask.
+    (Both resume bullets were briefly reworded on that wrong inference and then restored.)
+    Teammates aren't named on the page.
+  - **Hiring exercises (2026-11-26..29):** shown as small projects named for the problem, never
+    the company (it reveals where the user applied). Portfolio-only entries carry their own
+    `name`/`skills` (not in `blocks.json`). Voice Tutor (repo renamed `voice-tutor`) and the
+    Approval-Rate Investigation are up; that task's brief forbids naming the real company
+    anywhere public - its company/merchant ("Northwind", "Nova Markets") are fictional. The
+    Playwright exercise is up as "Form Test Automation"; its repo was renamed
+    `playwright-form-automation` and its history rewritten (2026-11-29, user-approved) to remove the
+    company's name, brief PDF and mock-up from every commit. The paid one-week Rust/Tauri
+    contract is up as "Desktop Dictation App": client-owned code, so no repo link (links are
+    optional now), no client name, no product screenshots, and a `status` note offering a
+    walkthrough instead. **Pending:** the small-claims lawsuit agent gets a full
+    page once its hiring process ends - first drop the README line naming the company, then
+    make the `small-claims-agent` repo public. Chart `unit: "percent"` prints 0-1 values as %. More options:
+    `demo.image` (a still instead of a video), `screens_frame: "browser"` for desktop screenshots,
+    and a resume title ending in "(...)" becomes the page's subtitle.
+  - **Arkanoid** (2026-11-29): the pre-AI Java/OOP course game (`github.com/itayzahor/Arkanoid`, no
+    local copy - content written from a fresh clone). Media are the README's GIFs, cropped and
+    re-encoded (the dithered backgrounds made a 25 MB video; denoised to ~1.8 MB). Dated 2023-05..06
+    from the file timestamps in the course submission zip (the repo was only uploaded 2023-09). The
+    source headers had the user's ID number; removed from the whole history (and the submission zip
+    dropped) on 2026-11-29, force-pushed with the user's OK.
 
 ## To do
 - **Duplicate detection doesn't work well** (user report, 2026-11-14): the same job still shows up

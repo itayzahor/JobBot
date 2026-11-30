@@ -1,0 +1,1589 @@
+{
+  "popular": [
+    "LLM",
+    "AI Agents",
+    "MCP",
+    "Computer Vision",
+    "Python",
+    "React Native",
+    "FastAPI",
+    "SQL"
+  ],
+  "projects": [
+    {
+      "id": "jobbot",
+      "tagline": "An AI pipeline that finds, filters and tracks my job search, and tailors my resume to each job.",
+      "start": "2026-09",
+      "end": null,
+      "size": "xlarge",
+      "featured": true,
+      "role": "Solo project",
+      "summary": "Most job listings ask for more experience than a new graduate has, and filtering them by hand took hours every week. JobBot scrapes LinkedIn and Indeed every few hours, has an LLM read what each posting really requires, and shows only the jobs worth applying to. It grew into my whole job-search workflow: a tracker Claude can talk to, an agent that keeps it up to date from my email, and an agent that tailors my resume to each job.",
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/JobBot"
+        }
+      ],
+      "status": "In active development. This page covers the parts that are finished.",
+      "features": [
+        "Scrapes LinkedIn and Indeed every 6 hours, without me",
+        "An LLM screens every posting for experience and field",
+        "Claude can search and update the tracker in plain language",
+        "One click drafts a resume tailored to the posting"
+      ],
+      "pipeline": {
+        "intro": "A self-throttling pipeline on my own laptop, no server: a scheduled task fires every 15 minutes and almost always exits at once. Everything else is built on the job tracker it fills.",
+        "steps": [
+          {
+            "name": "Schedule",
+            "tech": "Windows Task Scheduler",
+            "note": "Scrapes once 6 hours have passed, and widens the window after the laptop was off."
+          },
+          {
+            "name": "Scrape",
+            "tech": "JobSpy · LinkedIn, Indeed",
+            "note": "Each search term and site separately; the same job on both sites is merged."
+          },
+          {
+            "name": "Rule filters",
+            "tech": "Python",
+            "note": "Senior titles, wrong cities, other languages. Free: no API call."
+          },
+          {
+            "name": "LLM judge",
+            "tech": "Gemini · structured output",
+            "highlight": true,
+            "note": "Years required and field fit. Python makes the final call."
+          },
+          {
+            "name": "Tracker",
+            "tech": "SQLite",
+            "note": "Checked before any API call, so no job is judged twice."
+          }
+        ],
+        "branches_title": "Built on the tracker",
+        "branches": [
+          {
+            "name": "Dashboard",
+            "tech": "Flask",
+            "note": "New, applied, interview processes and closed, with my notes on each process."
+          },
+          {
+            "name": "MCP server",
+            "tech": "MCP Python SDK",
+            "note": "Claude searches and updates the tracker, and preps interviews from the posting."
+          },
+          {
+            "name": "Gmail agent",
+            "tech": "LangGraph · Gemini",
+            "note": "Matches application emails to tracked jobs and suggests the status change. It only suggests: I accept or dismiss."
+          },
+          {
+            "name": "Resume agent",
+            "tech": "Gemini · Playwright",
+            "note": "Drafts a one-page resume for a job from my approved content."
+          }
+        ]
+      },
+      "conversation": {
+        "title": "Talking to the tracker",
+        "intro": "Claude Desktop works with the tracker through the MCP server. A made-up example:",
+        "turns": [
+          {
+            "role": "user",
+            "text": "I've got a first interview with Acme Robotics on Wednesday, for the backend role."
+          },
+          {
+            "role": "tool",
+            "text": "search_jobs(query=\"Acme Robotics\")",
+            "detail": "Junior Backend Engineer · Acme Robotics · applied"
+          },
+          {
+            "role": "tool",
+            "text": "move_to_process(job_id, note=\"First interview, Wednesday\")",
+            "detail": "Moved to Processes"
+          },
+          {
+            "role": "assistant",
+            "text": "Done: Junior Backend Engineer at Acme Robotics is now under Processes, with Wednesday's interview noted. Want me to prepare you from the posting? It leans on REST APIs and PostgreSQL."
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "The model contradicted itself",
+          "problem": "I first asked Gemini for the years a posting requires and a yes/no on whether it fits. Testing it on real postings showed it would sometimes answer \"1 year\", which is within my limit, and \"doesn't fit\" in the same reply. Its decision disagreed with its own evidence.",
+          "solution": "Never ask the model for the decision. It reports separate judgments, the years required (the lower bound of a range, explicit numbers only) and whether the role is in my field, and one line of Python decides.",
+          "example": {
+            "posting": {
+              "label": "A made-up posting",
+              "text": "Junior Backend Engineer, Acme Robotics. You'll build the REST APIs behind our fleet dashboard. Requirements: B.Sc. in Computer Science. 1–3 years of experience with Python or Go. Nice to have: Docker.",
+              "highlight": "1–3 years of experience"
+            },
+            "output": {
+              "label": "What Gemini returns",
+              "code": "{\n  \"years_estimate\": 1,\n  \"relevant_background\": true,\n  \"student_only\": false\n}"
+            },
+            "decision": {
+              "label": "What decides",
+              "code": "j = response.parsed\nfit = (j.years_estimate <= MAX_YEARS_EXPERIENCE  # 1 <= 1\n       and j.relevant_background)               # True\nif j.student_only:\n    fit = False"
+            },
+            "verdict": "Shown on my dashboard"
+          },
+          "result": "The decision can't disagree with the evidence it came from."
+        },
+        {
+          "title": "Is the new prompt actually better?",
+          "problem": "A prompt change that fixes the posting in front of you can quietly break others. Eyeballing a handful of jobs proves nothing, and comparing against the model's own earlier answers just measures agreement with itself.",
+          "solution": "I built an evaluation harness that scores every prompt variant against my real decisions on the dashboard: jobs I applied to should be shown, jobs I deleted shouldn't.",
+          "steps": [
+            {
+              "name": "Recall first",
+              "detail": "Hiding a job I'd apply to is worse than showing one I won't, so recall decides and precision breaks ties."
+            },
+            {
+              "name": "Confidence intervals",
+              "detail": "Every recall comes with a 95% interval, so a small gap isn't mistaken for a real one."
+            },
+            {
+              "name": "Measure the noise",
+              "detail": "Re-running identical prompts showed about 3 in 10 borderline jobs flip on their own, so a difference of a few jobs is noise."
+            }
+          ],
+          "chart": {
+            "title": "Prompt variants on the same labeled jobs",
+            "metrics": [
+              {
+                "key": "recall",
+                "label": "Recall",
+                "note": "share of jobs I applied to that are shown"
+              },
+              {
+                "key": "precision",
+                "label": "Precision",
+                "note": "share of shown jobs that I applied to"
+              }
+            ],
+            "rows": [
+              {
+                "label": "Original prompt",
+                "values": {
+                  "recall": 0.971,
+                  "precision": 0.237
+                }
+              },
+              {
+                "label": "Shortened",
+                "values": {
+                  "recall": 0.912,
+                  "precision": 0.267
+                }
+              },
+              {
+                "label": "Few-shot examples",
+                "values": {
+                  "recall": 0.912,
+                  "precision": 0.25
+                }
+              },
+              {
+                "label": "Quote the sentence first",
+                "values": {
+                  "recall": 1.0,
+                  "precision": 0.241
+                }
+              },
+              {
+                "label": "+ judge the field too",
+                "values": {
+                  "recall": 0.971,
+                  "precision": 0.27
+                }
+              },
+              {
+                "label": "+ \"juniors welcome\" exception",
+                "values": {
+                  "recall": 1.0,
+                  "precision": 0.27
+                }
+              },
+              {
+                "label": "+ exception capped (promoted)",
+                "values": {
+                  "recall": 1.0,
+                  "precision": 0.309
+                },
+                "highlight": true
+              }
+            ],
+            "note": "Precision stays low on purpose: most jobs I delete are a fine match on paper, removed for reasons a posting can't show."
+          },
+          "result": "Promoted a prompt that never hides a job I'd apply to and lets in fewer I wouldn't, and turned down a later one that fixed the two cases it targeted but hid a job I'd applied to."
+        },
+        {
+          "title": "An AI that tailors my resume, and can't lie on it",
+          "problem": "Every posting deserves a resume aimed at it, and doing that by hand doesn't scale. But an LLM asked to \"tailor\" a resume will happily invent experience.",
+          "solution": "The model only chooses. Everything it can put on the page is content I approved:",
+          "steps": [
+            {
+              "name": "Read the posting against my profile",
+              "detail": "It quotes each requirement and marks it have, partial or missing, with evidence from my profile."
+            },
+            {
+              "name": "Choose, don't write",
+              "detail": "It picks two projects, ranks their bullets and builds the skills sidebar, each item with a reason."
+            },
+            {
+              "name": "Python enforces the rules",
+              "detail": "Bullets are copied word for word from my approved set, skills outside my pool are dropped, banned phrases are flagged."
+            },
+            {
+              "name": "Render and check",
+              "detail": "Headless Chromium renders the PDF; one page, every link clickable, nothing overflowing. Too long, and the lowest-ranked bullet goes."
+            },
+            {
+              "name": "I approve it",
+              "detail": "Every draft opens in an editor with what changed from my main resume. Nothing is sent without me."
+            }
+          ],
+          "result": "A tailored draft in under 20 seconds, with nothing on it I can't defend in an interview."
+        },
+        {
+          "title": "Things that broke silently",
+          "problem": "A pipeline that runs while I'm not looking fails quietly. The dashboard just shows fewer jobs, and nothing says why.",
+          "solution": "Each of these was found by noticing something missing, then fixed at the cause:",
+          "steps": [
+            {
+              "name": "Every LinkedIn date was empty",
+              "detail": "The scraping library looked for one HTML class; with a time filter set, LinkedIn renders the date under another. I patched the parser at import."
+            },
+            {
+              "name": "One missing value stopped every scrape",
+              "detail": "A single job without a company crashed each run, and a crashed run never records that it ran. Each job is now handled on its own and logged."
+            },
+            {
+              "name": "The same job, twice",
+              "detail": "One posting on both sites has two URLs and slightly different text. Fuzzy matching within the same company and title merges them."
+            },
+            {
+              "name": "The laptop was asleep",
+              "detail": "After a gap, the next run widens its time window to cover what was posted meanwhile."
+            }
+          ],
+          "result": "Each failure now either fixes itself or shows up in the log."
+        }
+      ],
+      "stats": [
+        {
+          "value": "1.00",
+          "label": "recall: every job I applied to is still shown by the filter"
+        },
+        {
+          "value": "0.24 → 0.31",
+          "label": "precision, from the original prompt to the promoted one"
+        },
+        {
+          "value": "< 20 s",
+          "label": "for a tailored, checked resume draft"
+        }
+      ],
+      "card_emphasis": [
+        "scrapes LinkedIn and Indeed",
+        "Gemini API",
+        "MCP server",
+        "tailors my resume"
+      ],
+      "card_bullets": [
+        0,
+        1,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "scanmate",
+      "tagline": "Point a phone at a real chess board and play, record or analyze the game digitally. No special board or sensors.",
+      "start": "2025-10",
+      "end": "2026-07",
+      "size": "xxlarge",
+      "featured": true,
+      "role": "Solo project, final degree project",
+      "summary": "ScanMate turns a physical chess game into a digital one with just a phone camera. Point the phone at a real board to capture the position, record a whole game live as it's played, then analyze it with Stockfish or continue it online with a friend. I built all of it: the computer vision models and pipeline, the backend and the mobile app.",
+      "links": [
+        {
+          "label": "Demo video",
+          "url": "https://www.youtube.com/watch?v=9tf8UBQ1B8c"
+        },
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/ScanMate2"
+        },
+        {
+          "label": "Technical wiki",
+          "url": "https://github.com/itayzahor/ScanMate2/wiki"
+        }
+      ],
+      "features": [
+        "Scan a position from one photo",
+        "Record a live game move by move",
+        "Analyze with Stockfish, play friends online"
+      ],
+      "demo": {
+        "video": "demo.mp4",
+        "poster": "demo-poster.jpg",
+        "caption": "Recording a real game: the phone on the stand sends frames to the vision service as we play.",
+        "youtube": "https://www.youtube.com/watch?v=9tf8UBQ1B8c"
+      },
+      "screens": [
+        {
+          "src": "screen-scan.jpg",
+          "caption": "Scan a board"
+        },
+        {
+          "src": "screen-position.jpg",
+          "caption": "The recognized position"
+        },
+        {
+          "src": "screen-record.jpg",
+          "caption": "Record a live game"
+        },
+        {
+          "src": "screen-review.jpg",
+          "caption": "Review an 82-move game"
+        }
+      ],
+      "architecture": {
+        "intro": "The phone handles the camera and the UI; the heavy work runs on two servers. Vision is its own Python service because the models, OpenCV and Stockfish all live in Python, and keeping it separate means the API server never waits on inference.",
+        "client": {
+          "name": "Phone app",
+          "tech": "React Native · TypeScript",
+          "note": "Camera capture, board editor, game tree with variations, replay."
+        },
+        "services": [
+          {
+            "name": "API server",
+            "tech": "Node.js · Express · Socket.IO",
+            "link": "REST + Socket.IO",
+            "carries": "Accounts, saved games, friends, live online games",
+            "note": "Google sign-in with JWT. Online moves are validated on the server with chess.js.",
+            "store": {
+              "name": "MongoDB",
+              "note": "Users, games, friendships, live sessions"
+            }
+          },
+          {
+            "name": "Vision service",
+            "tech": "Python · FastAPI",
+            "highlight": true,
+            "link": "HTTP, ~8 frames/sec",
+            "carries": "Camera frames in; position, moves and engine analysis out",
+            "note": "Each live game gets its own worker thread, so inference never blocks a request.",
+            "parts": [
+              "YOLO11 · board corners",
+              "YOLO11 · pieces",
+              "OpenCV",
+              "MediaPipe Hands",
+              "python-chess",
+              "Stockfish"
+            ]
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "Reading a board from one photo",
+          "problem": "The corner model returns four points in no particular order. To turn them into a chess position I need to know which corner is a1 and which side White sits on, and the second can't be read from the board itself: a chessboard looks the same from both sides.",
+          "solution": "Sort the corners clockwise around their center and straighten the board into a top-down 8×8 grid. a1 is always a dark square, so comparing dark and light squares picks the right corner. For White's side I use a heuristic, the side with more white pawns, and the app has a Flip button for when it guesses wrong. Each piece is then placed by where it stands, a point near the bottom of its box rather than its center, which leans onto the next square when a tall piece is seen at an angle.",
+          "result": "One photo becomes a position the engine can analyze.",
+          "images": [
+            {
+              "src": "stage-corners.png",
+              "caption": "Corners found"
+            },
+            {
+              "src": "stage-grid.png",
+              "caption": "Straightened to a grid"
+            },
+            {
+              "src": "stage-pieces.png",
+              "caption": "Pieces mapped to squares"
+            }
+          ]
+        },
+        {
+          "title": "The detector isn't reliable frame to frame",
+          "problem": "Across video frames the piece detector sometimes misses a piece, or sees a shadowed one off its square. Reading the whole board fresh on every frame gave a slightly different position every few frames, and no move history can be built on that.",
+          "solution": "Stop re-reading the board. A game starts from a known position, and from then on the only question is what changed since the last confirmed position. Four layers answer it:",
+          "steps": [
+            {
+              "name": "Change tracker",
+              "detail": "Compares each of the 64 squares with recent frames and flags the ones that changed. It also fires on hand shadows and light changes, so it only decides when to look."
+            },
+            {
+              "name": "Detector vs. the last confirmed position",
+              "detail": "The square that went empty is where the move started; the landing square is where a new piece appeared, or a changed square in the case of a capture."
+            },
+            {
+              "name": "Legal moves only",
+              "detail": "A candidate that isn't a legal move from the current position is dropped."
+            },
+            {
+              "name": "Confirm twice",
+              "detail": "A move waits as pending and is committed only when the next frame agrees, or when the board settles and the detector still sees it."
+            }
+          ],
+          "result": "A mistake in a single frame never reaches the move list."
+        },
+        {
+          "title": "Too slow to run on every frame",
+          "problem": "The phone sends about eight frames a second. Running both models and the move logic on every one couldn't keep up, and most frames are useless anyway: a hand over the board, a move half made.",
+          "solution": "A cheap gatekeeper checks every frame before any model runs:",
+          "steps": [
+            {
+              "name": "Blur",
+              "detail": "Laplacian variance"
+            },
+            {
+              "name": "Hand over the board",
+              "detail": "MediaPipe hand detection"
+            },
+            {
+              "name": "Motion",
+              "detail": "Pixel difference between frames"
+            },
+            {
+              "name": "Camera shake",
+              "detail": "Board corners moved more than 30 px"
+            }
+          ],
+          "after": "On top of it, a budget: when frames turn from rejected to clean, which is the moment a hand leaves the board, the full pipeline gets a few runs to catch the move. A board that sits still costs only the gatekeeper.",
+          "result": "The expensive models run only when a move can actually be seen."
+        },
+        {
+          "title": "Debugging a live pipeline",
+          "problem": "When a recorded game got a move wrong, the cause could be any step of the pipeline, on a frame that was gone a moment later. Print statements weren't enough.",
+          "solution": "I built three tools around the pipeline:",
+          "steps": [
+            {
+              "name": "Single-image debug server",
+              "detail": "Upload a photo and see every stage: corners, the straightened grid, piece detections, the final position. The images in the first card come from it."
+            },
+            {
+              "name": "Video replay with overlays",
+              "detail": "Plays a recorded game through the real pipeline, drawing the corners, detected moves, current position and the gatekeeper's verdict on each frame. Pause, step, or start from any position."
+            },
+            {
+              "name": "Frame inspector",
+              "detail": "The server can save every frame a real phone sent, with its response. The inspector steps through them one by one to find exactly where a game went wrong."
+            }
+          ],
+          "result": "Every bug could be reproduced from a recording instead of replaying the game by hand.",
+          "images": [
+            {
+              "src": "video-viewer.png",
+              "caption": "Replay tool mid-game: the gatekeeper flags a hand over the board"
+            }
+          ]
+        }
+      ],
+      "stats": [
+        {
+          "value": "0.96",
+          "label": "mAP50, piece detector (12 classes)"
+        },
+        {
+          "value": "0.84",
+          "label": "mAP50, corner detector on a held-out test set"
+        },
+        {
+          "value": "~8 / sec",
+          "label": "frames the phone streams during a live game"
+        }
+      ],
+      "card_emphasis": [
+        "one photo",
+        "Record a whole game live",
+        "Stockfish analysis",
+        "Challenge a friend"
+      ],
+      "card_lines": [
+        "Scan a real board with one photo, and the position is on screen",
+        "Record a whole game live: just play, and every move is written down",
+        "Replay any game move by move, with Stockfish analysis",
+        "Challenge a friend online, or continue a scanned game together"
+      ]
+    },
+    {
+      "id": "cancer_atlas",
+      "tagline": "A research tool that maps 45 million U.S. cancer cases against the income, habits and air quality of each state.",
+      "start": "2024-12",
+      "end": "2025-02",
+      "size": "medium",
+      "featured": false,
+      "role": "Pair project",
+      "summary": "Cancer Atlas puts CDC cancer statistics for every U.S. state next to the things that might explain them: income, unemployment, health insurance, smoking, physical activity, air quality and CO₂. A researcher can map any cancer type by year, sex and race, narrow the states by any of those factors, and see how each factor tracks with cancer rates. I chose the topic, cleaned and joined the data, designed the database and built most of the app.",
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/Cancer_Atlas_app"
+        }
+      ],
+      "features": [
+        "A heatmap of cancer rates by state, filtered by type, year, sex, race and case type",
+        "Seven advanced ranges: income, unemployment, insurance, smoking, inactivity, air quality, CO₂",
+        "Three analyses of a factor against cancer rates, state by state",
+        "The data behind every chart downloads as CSV"
+      ],
+      "demo": {
+        "image": "heatmap.png",
+        "caption": "New melanoma cases among white men in 2017, as a rate of each state's matching population."
+      },
+      "screens_frame": "browser",
+      "screens": [
+        {
+          "src": "home.png",
+          "caption": "Home, with every data source documented"
+        },
+        {
+          "src": "socioeconomic.png",
+          "caption": "Median income vs. cancer mortality"
+        },
+        {
+          "src": "risk-factors.png",
+          "caption": "Smoking rate vs. cancer incidence"
+        },
+        {
+          "src": "environmental.png",
+          "caption": "Air quality vs. cancer incidence"
+        }
+      ],
+      "pipeline": {
+        "intro": "Ten public datasets go through one cleaning pass into a normalized MySQL database. The app never pulls raw rows into Python: every number on screen is computed by a SQL query built from the filters.",
+        "steps": [
+          {
+            "name": "Public data",
+            "tech": "CDC · Census · EPA · EIA",
+            "note": "Cancer counts, demographics, income, jobs, insurance, smoking, inactivity, air quality, CO₂."
+          },
+          {
+            "name": "Clean and map",
+            "tech": "Python · pandas",
+            "note": "Drop invalid and pre-totaled rows, fix duplicates, map every name to an ID."
+          },
+          {
+            "name": "Database",
+            "tech": "MySQL",
+            "note": "Eight tables around the states, indexed for the queries the app actually runs."
+          },
+          {
+            "name": "Query templates",
+            "tech": "SQL",
+            "highlight": true,
+            "note": "Four templates build every analysis; rates and scaling happen in the database."
+          },
+          {
+            "name": "Web app",
+            "tech": "Flask · Plotly",
+            "note": "Heatmap and scatter views, with CSV export of each result."
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "Ten messy datasets, one clean schema",
+          "problem": "The cancer data alone mixes real rows with rows that are already totals (\"All Cancer Sites Combined\", \"All Races\", multi-year ranges), so a naive sum counts the same cases several times. Counts like 0, \"~\" or \"+\" mark suppressed values. The District of Columbia appears under two names. And the other nine datasets each name states and columns their own way.",
+          "solution": "One cleaning pass, with every rule written down in the project documentation:",
+          "steps": [
+            {
+              "name": "Keep only real rows",
+              "detail": "Pre-totaled rows and multi-year ranges are removed; totals are computed at query time instead, so nothing is counted twice."
+            },
+            {
+              "name": "Drop unreliable counts",
+              "detail": "Suppressed or invalid values (0, -, ~, +) are removed rather than guessed."
+            },
+            {
+              "name": "One ID per thing",
+              "detail": "States, races and cancer types become lookup tables; the two D.C. names are merged into one."
+            },
+            {
+              "name": "Align the other sources",
+              "detail": "Census headers like \"Alabama!!Estimate\" are parsed to a state ID; county air quality is averaged to state level."
+            },
+            {
+              "name": "Say what was filled in",
+              "detail": "New Jersey had no smoking figure, so it got the average of the other states, and the documentation says so."
+            }
+          ],
+          "result": "45M+ raw records filtered down to 153,723 clean rows, covering 45.4 million cancer cases, 1999–2021, each counted once.",
+          "images": [
+            {
+              "src": "schema.png",
+              "caption": "The schema: cancer counts in the middle, one row per state in every other table"
+            }
+          ]
+        },
+        {
+          "title": "Comparing states fairly",
+          "problem": "Raw counts just rank states by size. And once a filter like \"white men\" is applied, dividing by the whole state's population makes the rate meaningless.",
+          "solution": "Every rate is measured against the population that matches the filters, built from Census demographics, and then scaled so the map's colors use their full range whatever is selected.",
+          "example": {
+            "posting": {
+              "label": "Filters chosen on the heatmap",
+              "text": "Melanoma of the skin · 2017 · new cases · male · white"
+            },
+            "output": {
+              "label": "The population it's measured against",
+              "code": "filtered_population =\n    d.white_population\n    * d.male_population\n    / d.total_population"
+            },
+            "decision": {
+              "label": "Rate, then scaled for the map",
+              "code": "rate = total_count / filtered_population * 100\n\nnormalized = (rate - min_rate)\n           / (max_rate - min_rate)   # 0..1 across states"
+            },
+            "verdict": "Highest: Hawaii, 0.14%. Lowest: Alaska, 0.02%"
+          },
+          "after": "The demographics table has population by race and by sex, but not the two combined, so the state's sex ratio is assumed to hold within every race. It's an approximation.",
+          "result": "A state lights up because its rate is high, not because it's big."
+        },
+        {
+          "title": "Every filter combination, computed in the database",
+          "problem": "The heatmap alone has five filters and seven optional ranges, so there are thousands of possible queries. Writing them one by one is impossible, and pulling raw rows into Python to compute rates would move a lot of data for every click.",
+          "solution": "One template query, assembled from the chosen filters and run in three steps, with an index built for it:",
+          "steps": [
+            {
+              "name": "Gather",
+              "detail": "Join each state's cancer counts with its demographics and factors, applying only the filters that were chosen, and compute the matching population."
+            },
+            {
+              "name": "Rate",
+              "detail": "Cases as a share of that population, with a guard against dividing by zero."
+            },
+            {
+              "name": "Scale",
+              "detail": "Min-max normalize across states for the map's color scale."
+            },
+            {
+              "name": "Index for it",
+              "detail": "A composite index on case type, cancer type and state follows the order the analyses filter and group in."
+            }
+          ],
+          "result": "Four templates power every view in the app, and each click returns only one row per state."
+        }
+      ],
+      "sections": [
+        {
+          "heading": "What the data showed",
+          "body": "States with higher median income had lower cancer mortality, while insurance coverage showed no clear trend. Higher smoking and physical inactivity rates went with higher cancer incidence. Air quality and CO₂ emissions showed no strong relationship with the metrics available. These are correlations across states, not causes, and the app is built to explore them, not to prove them."
+        }
+      ],
+      "stats": [
+        {
+          "value": "45M+",
+          "label": "raw records in the CDC dataset I started from"
+        },
+        {
+          "value": "153,723",
+          "label": "rows left after cleaning, each counted once"
+        },
+        {
+          "value": "45.4M",
+          "label": "cancer cases those rows cover, 1999–2021"
+        },
+        {
+          "value": "10",
+          "label": "public datasets joined by state"
+        }
+      ],
+      "card_emphasis": [
+        "every U.S. state",
+        "income, insurance, smoking or air quality",
+        "Compare a factor"
+      ],
+      "card_lines": [
+        "A map of cancer rates in every U.S. state, filtered by type, year, sex and race",
+        "Narrow it down by income, insurance, smoking or air quality",
+        "Compare a factor like smoking with cancer rates, and download the data behind every chart"
+      ],
+      "dot": 0.6
+    },
+    {
+      "id": "video_platform",
+      "tagline": "A video-sharing platform with an Android app, a web client, a Node.js server and a C++ recommendation service, built by a team of three.",
+      "start": "2024-06",
+      "end": "2024-10",
+      "size": "medium",
+      "featured": false,
+      "role": "Team of 3",
+      "summary": "A semester-long course project built in four parts: an Android app and a React web client, a Node.js server they both use, and finally a C++ service that recommends videos. My part was the Android app, its architecture and most of its features, and connecting the server to the recommendation service. My teammates built most of the web client.",
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/video-streaming-platform"
+        },
+        {
+          "label": "Android client",
+          "url": "https://github.com/theComputerGu/AndroidYouTube/tree/main-part4"
+        }
+      ],
+      "short_name": "Video Platform",
+      "features": [
+        "Browse, search and watch videos, with views, likes and comments",
+        "Sign up, then upload, edit and delete your own videos",
+        "A home feed recommended from what similar viewers watched"
+      ],
+      "screens": [
+        {
+          "src": "screen-home.jpg",
+          "caption": "Home feed"
+        },
+        {
+          "src": "screen-watch.jpg",
+          "caption": "Watching a video"
+        },
+        {
+          "src": "screen-search.jpg",
+          "caption": "Search"
+        },
+        {
+          "src": "screen-add-video.jpg",
+          "caption": "Uploading and managing videos"
+        }
+      ],
+      "architecture": {
+        "intro": "Two clients share one Node.js server. In the last part, a C++ recommendation service joined behind the server, talking plain text over a TCP socket instead of HTTP.",
+        "client": {
+          "name": "Android app",
+          "tech": "Java · MVVM",
+          "note": "My part: the app's architecture and most of its features, from Retrofit and Room to the repositories and ViewModels. A React web client uses the same server."
+        },
+        "services": [
+          {
+            "name": "API server",
+            "tech": "Node.js · Express",
+            "link": "REST + JWT",
+            "carries": "Users, videos, comments and uploads",
+            "note": "Guests and signed-in users watch through separate routes, so only signed-in views feed the recommender.",
+            "parts": [
+              "Express",
+              "Mongoose",
+              "Multer",
+              "JWT"
+            ],
+            "store": {
+              "name": "MongoDB",
+              "note": "Users, videos, comments"
+            }
+          },
+          {
+            "name": "Recommendation service",
+            "tech": "C++ · TCP",
+            "link": "TCP, from the API server",
+            "carries": "Watch events in, recommended video IDs out",
+            "note": "Recommends what viewers with overlapping watch history also watched. I wrote the server's side of the connection.",
+            "parts": [
+              "C++17",
+              "Sockets",
+              "Threads"
+            ]
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "From hard-coded lists to a real server",
+          "problem": "The app's first version kept its videos in lists hard-coded inside the app. Moving to a server meant every screen now depended on network calls, sign-in tokens and uploads. Calling the network from each screen would have spread that logic across the whole app.",
+          "solution": "I built the app on MVVM with one rule: screens only ever read the local database.",
+          "steps": [
+            {
+              "name": "An API class per resource",
+              "detail": "Retrofit clients for users, videos and comments describe every server call in one place."
+            },
+            {
+              "name": "Sign-in handled once",
+              "detail": "An OkHttp interceptor adds the signed-in user's JWT to every request, so no screen touches tokens."
+            },
+            {
+              "name": "Room as the single source of truth",
+              "detail": "Server results are written to a local Room database on a background thread; screens observe it through LiveData and redraw when it changes."
+            },
+            {
+              "name": "Repositories and ViewModels",
+              "detail": "Screens talk only to ViewModels; repositories decide whether data comes from the server or the database."
+            },
+            {
+              "name": "One domain model",
+              "detail": "Video, User and Comment entities shared by the API and the database replaced the hard-coded models."
+            }
+          ],
+          "result": "Each screen just asks its ViewModel for data and redraws when the data changes."
+        },
+        {
+          "title": "Talking to a recommender that isn't a web service",
+          "problem": "The recommendation service was a separate C++ program that speaks plain text over TCP. The Node server had to report every relevant view to it and ask it for each user's feed, without a broken connection ever stopping someone from watching a video.",
+          "solution": "I wrote the Node side: a small TCP client and the routes around it.",
+          "example": {
+            "posting": {
+              "label": "A signed-in user opens a video (made-up IDs)",
+              "text": "Signed-in user 66e907 opens video 66f1a2"
+            },
+            "output": {
+              "label": "Node → C++, over TCP",
+              "code": "user 66e907 watched 66f1a2\n\nrecommend 66e907"
+            },
+            "decision": {
+              "label": "C++ → Node, then the feed",
+              "code": "Recommended videos: 66f3b4 66f8c9\n\nfeed = [...recommended,\n        ...10 random others]"
+            },
+            "verdict": "A home feed of recommended videos, topped up with random ones"
+          },
+          "after": "Guests watch through a separate route that's never reported. A failed report is caught and logged, and the video plays anyway.",
+          "result": "Signed-in viewing feeds the recommender, and a recommender problem never blocks a video."
+        }
+      ],
+      "card_emphasis": [
+        "search and watch videos",
+        "upload, edit or delete",
+        "recommended",
+        "web and Android"
+      ],
+      "card_lines": [
+        "Browse, search and watch videos, with likes, comments and view counts",
+        "Sign up, then upload, edit or delete your own videos",
+        "A home feed recommended from what similar viewers watched, on web and Android"
+      ],
+      "dot": 0.6
+    },
+    {
+      "id": "desktop_dictation",
+      "name": "Desktop Dictation App",
+      "subtitle": "Paid client work, in Rust",
+      "short_name": "Desktop Dictation",
+      "skills": [
+        "Rust",
+        "Tauri",
+        "Windows API",
+        "WebSockets",
+        "Audio",
+        "JavaScript",
+        "HTML/CSS"
+      ],
+      "tagline": "Hold a shortcut anywhere on Windows, speak, and the text appears where you're typing: system-wide voice dictation for a medical AI product.",
+      "start": "2026-08",
+      "end": "2026-08",
+      "size": "medium",
+      "featured": false,
+      "role": "Solo, a paid one-week contract",
+      "status": "Client work: the code is private. I'm happy to walk through it in an interview.",
+      "summary": "A paid one-week contract for an AI medical-dictation startup. Their dictation lived in a Chrome extension, so it only worked in Chrome. I built a native desktop app in Rust with Tauri that wraps their web product and brings dictation to every app on the computer, reusing their existing speech-to-text service. The bar was something they could ship to real users: about 3,300 lines in a week.",
+      "features": [
+        "Hold Ctrl+Space in any app, speak, release: the text is pasted at the cursor",
+        "Double-tap for hands-free dictation",
+        "A floating status widget, settings, and first-run onboarding with a mic check",
+        "Handles Bluetooth dropouts, a missing mic, lost internet and denied permissions"
+      ],
+      "links": [],
+      "pipeline": {
+        "intro": "A Tauri app: Rust for everything that touches the operating system, a native webview for the interface. Their speech-to-text service was reused as-is.",
+        "steps": [
+          {
+            "name": "Shortcut",
+            "tech": "Global hotkey",
+            "note": "Ctrl+Space works in any app, held for push-to-talk or double-tapped for hands-free."
+          },
+          {
+            "name": "Microphone",
+            "tech": "Rust · cpal",
+            "highlight": true,
+            "note": "Opened once and kept warm, so recording starts the instant the key goes down."
+          },
+          {
+            "name": "Speech to text",
+            "tech": "WebSocket stream",
+            "note": "Audio streams to the client's existing service while the user is still talking."
+          },
+          {
+            "name": "Paste at cursor",
+            "tech": "Windows API",
+            "note": "The transcript lands wherever the user was typing, in any app."
+          }
+        ],
+        "branches_title": "The four windows",
+        "branches": [
+          {
+            "name": "Product view",
+            "tech": "Native webview",
+            "note": "The client's web app, running as a desktop app."
+          },
+          {
+            "name": "Floating widget",
+            "tech": "Always on top",
+            "note": "Shows the dictation state; click to dictate, cancel or accept."
+          },
+          {
+            "name": "Settings",
+            "tech": "Webview",
+            "note": "Shortcut, microphone, language, custom vocabulary, sounds."
+          },
+          {
+            "name": "Onboarding",
+            "tech": "First run",
+            "note": "A first-run walkthrough that checks the mic actually works."
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "The first word kept getting cut off",
+          "problem": "Users would press the shortcut and start talking, and the first word never made it into the transcript. For a dictation app, that's the whole product failing at hello.",
+          "solution": "I stopped guessing and measured:",
+          "steps": [
+            {
+              "name": "First theory: the network",
+              "detail": "Getting a token and opening the WebSocket happened before recording. Moving both to the background helped, but didn't fix it."
+            },
+            {
+              "name": "Time every stage",
+              "detail": "Per-stage millisecond logs showed the real cause: opening the Windows audio device took about 500 ms, on every single press."
+            },
+            {
+              "name": "Keep the mic warm",
+              "detail": "The app opens the microphone once at startup and keeps it ready. Recording now starts in about 7 ms."
+            },
+            {
+              "name": "Own the trade-off",
+              "detail": "A warm mic keeps Windows' mic-in-use indicator on. I tested whether capture could be paused to turn it off between presses; with the standard audio APIs it can't. I chose responsiveness and documented why."
+            }
+          ],
+          "result": "Recording starts in ~7 ms instead of ~503 ms, and the first word is never lost."
+        },
+        {
+          "title": "Clicking the widget stole the cursor",
+          "problem": "Clicking the floating widget to start dictating quietly took keyboard focus away from the text box the user was typing in, so the transcript had nowhere to go. The usual Windows fix, a window style that shouldn't take focus, plus blocking the click's default action, didn't stop it.",
+          "solution": "I traced it below the app: WebView2's own native layer was calling SetFocus on the same UI thread, overriding both. The fix hands focus back explicitly after the click, which restores the caret to the exact element the user was in.",
+          "result": "Click to dictate, and the text still lands exactly where you were typing."
+        },
+        {
+          "title": "Everything that goes wrong on a real desktop",
+          "problem": "A demo works on one machine with one microphone. Real users have Bluetooth headsets that drop out, laptops with no mic, flaky Wi-Fi, and permission dialogs they clicked away.",
+          "solution": "Each of these became handled behavior instead of a crash or a silent failure:",
+          "steps": [
+            {
+              "name": "Bluetooth dropouts",
+              "detail": "The mic stream heals itself when a headset disconnects and comes back."
+            },
+            {
+              "name": "No mic, no internet, stray taps",
+              "detail": "Each is handled without crashing the app."
+            },
+            {
+              "name": "Denied permission",
+              "detail": "Windows doesn't report a denied microphone clearly, so the app reads the privacy setting from the registry to detect it."
+            }
+          ],
+          "result": "An app that keeps working when the desktop misbehaves."
+        }
+      ],
+      "sections": [
+        {
+          "heading": "What it didn't have yet",
+          "body": "Stated in the handover README: no code signing or auto-update yet, untested on macOS, and transcription running on a shared trial key rather than per-user accounts. The client's own speech service did the transcription; my part was everything around it."
+        }
+      ],
+      "stats": [
+        {
+          "value": "503 → 7 ms",
+          "label": "from key press to recording, after measuring every stage"
+        },
+        {
+          "value": "~3,300",
+          "label": "lines of Rust and JavaScript, in one week"
+        },
+        {
+          "value": "4",
+          "label": "windows: product, widget, settings, onboarding"
+        }
+      ],
+      "card_emphasis": [
+        "Ctrl+Space in any app",
+        "hands-free dictation",
+        "mic check"
+      ],
+      "dot": 0.2083
+    },
+    {
+      "id": "voice_tutor",
+      "name": "Voice Tutor",
+      "subtitle": "Spanish conversation practice",
+      "skills": [
+        "Python",
+        "Streamlit",
+        "OpenAI API",
+        "Whisper",
+        "Prompt Engineering",
+        "JavaScript",
+        "Web Speech API",
+        "SVG"
+      ],
+      "tagline": "Practice ordering tapas in Madrid by voice, with a waiter who speaks Spanish simple enough for a beginner.",
+      "start": "2026-08",
+      "end": "2026-08",
+      "size": "small",
+      "featured": false,
+      "role": "Solo, a 4-hour build",
+      "summary": "A voice conversation partner for one learner: an English speaker with elementary (A2) Spanish, ordering food at a tapas bar in Madrid. You hold a button and speak; Whisper transcribes it, a gpt-4o-mini waiter answers in simple Spanish, and the browser reads the reply aloud while highlighting each word. The interesting part wasn't connecting the models; it was the decisions that make a beginner keep talking.",
+      "features": [
+        "Talk to the waiter by holding one button",
+        "Tap any word for its meaning and pronunciation",
+        "Translate a whole sentence when the grammar doesn't click",
+        "A narrated intro and an animated restaurant scene, built in SVG"
+      ],
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/voice-tutor"
+        }
+      ],
+      "demo": {
+        "video": "demo.mp4",
+        "poster": "demo-poster.jpg",
+        "caption": "Ordering jamón ibérico: the waiter's reply is read aloud, one highlighted word at a time.",
+        "youtube": "https://www.youtube.com/watch?v=nSf6kp4nU58"
+      },
+      "screens_frame": "browser",
+      "screens": [
+        {
+          "src": "intro-tap-word.jpg",
+          "caption": "The narrated intro: tap \"soleada\" and it shows \"sunny\""
+        }
+      ],
+      "pipeline": {
+        "intro": "One Streamlit file and no database. The models are called from Python; the voice runs in the browser, for free.",
+        "steps": [
+          {
+            "name": "Hold to speak",
+            "tech": "Browser mic",
+            "note": "Push-to-talk: record, release, send."
+          },
+          {
+            "name": "Speech to text",
+            "tech": "OpenAI Whisper",
+            "note": "Told the language is Spanish, so it doesn't guess."
+          },
+          {
+            "name": "The waiter",
+            "tech": "gpt-4o-mini",
+            "highlight": true,
+            "note": "A fixed persona, A2 grammar only, and the real menu in its prompt."
+          },
+          {
+            "name": "Spoken reply",
+            "tech": "Web Speech API",
+            "note": "Read aloud in the browser, each word highlighted as it's spoken."
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "The waiter made up the menu",
+          "problem": "Asked \"what do you have?\", the waiter improvised dishes. That broke the scene, and the conversation ended after one order, while the whole point is to get the learner to say more.",
+          "solution": "I put a real menu in the system prompt: five sections, from cold and hot tapas through the chef's specials to desserts and drinks. The same menu sits in the sidebar, so the learner can read what they're about to say.",
+          "result": "Conversations got somewhere to go: starters, a special, dessert, the bill."
+        },
+        {
+          "title": "\"Keep it simple\" wasn't simple enough",
+          "problem": "Told to keep its Spanish simple, gpt-4o-mini still drifted into natural but advanced grammar: subjunctive, perfect and conditional tenses that an A2 learner can't follow yet.",
+          "solution": "I made the ceiling explicit instead of implied: the prompt bans those tenses by name and allows the present tense plus the simple near future (\"voy a…\").",
+          "result": "Replies a beginner can actually understand, every turn."
+        },
+        {
+          "title": "Correcting mistakes that weren't there",
+          "problem": "The first version had the waiter point out the learner's mistakes. But Whisper often misheard beginner Spanish, so most \"corrections\" were fixing the transcription, not anything the learner said wrong.",
+          "solution": "Speech-to-text was the weak link, so I removed corrections entirely: the waiter answers what it thinks was meant. A real trade-off for a language app, made on purpose: less teaching, more talking.",
+          "result": "No more confusing \"fixes\"; the learner just keeps the conversation going."
+        },
+        {
+          "title": "A voice that was free to use",
+          "problem": "The cloud text-to-speech model I started with allowed about 10 requests a day, not enough to even test the app, let alone use it.",
+          "solution": "I moved all speech into the browser:",
+          "steps": [
+            {
+              "name": "Web Speech API",
+              "detail": "The waiter's and the narrator's voices run on the user's own device: free, unlimited, no extra API calls."
+            },
+            {
+              "name": "Tap a word, hear it",
+              "detail": "With no per-request cost, tap-to-hear pronunciation came almost free. Word meanings are fetched as soon as a reply arrives, so a tap is instant."
+            },
+            {
+              "name": "Highlighting on a timer",
+              "detail": "The API's word-boundary events were unreliable across browsers, so each word's highlight is scheduled from the text length instead. Approximate, but the same everywhere."
+            }
+          ],
+          "result": "Unlimited speech at no cost, and two learning features it made possible."
+        }
+      ],
+      "sections": [
+        {
+          "heading": "Known limits",
+          "body": "The scene repaints briefly on each turn, because Streamlit reloads the embedded frame; fixing it properly means a custom component, which was out of scope. Voice quality depends on what the browser offers. And the whole experience is only as good as Whisper's read of a beginner's Spanish, which is exactly why corrections were removed."
+        }
+      ],
+      "stats": [
+        {
+          "value": "4 h",
+          "label": "from empty folder to a working MVP"
+        },
+        {
+          "value": "$0",
+          "label": "for every spoken word: speech runs in the browser"
+        },
+        {
+          "value": "1",
+          "label": "file of Python, with the scene in hand-built SVG"
+        }
+      ],
+      "card_emphasis": [
+        "holding one button",
+        "Tap any word",
+        "Translate a whole sentence"
+      ]
+    },
+    {
+      "id": "approval_rate",
+      "name": "Approval-Rate Investigation",
+      "subtitle": "A payments data case, in one hour",
+      "short_name": "Approval Rate",
+      "skills": [
+        "Python",
+        "pandas",
+        "NumPy",
+        "Data Analysis",
+        "Data Cleaning",
+        "Claude Code"
+      ],
+      "tagline": "A merchant said its approval rate \"fell off a cliff\" and threatened to leave. In one hour I found out why, and what it really cost.",
+      "start": "2026-09",
+      "end": "2026-09",
+      "size": "small",
+      "featured": false,
+      "role": "Solo, a 1-hour data task",
+      "summary": "A data task set at a fictional payments company. A merchant pulled its own dashboard, saw its deposit approval rate drop after 1 June, and wanted an explanation and a cost within the week. The material: three months of raw payment attempts, route reference data, exchange rates, the ops team's change log and the merchant's own export. The deliverable: a one-page memo for a non-technical account manager, and a script that reproduces every number in it.",
+      "features": [
+        "Reproduced the merchant's dashboard from raw logs, to the row",
+        "Separated a harmless mix effect from one real failure",
+        "Costed it in dollars, and caught my AI tool overstating it",
+        "A one-page memo with what to tell the merchant and what to fix"
+      ],
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/nova-approval-rate-investigation"
+        }
+      ],
+      "challenges": [
+        {
+          "title": "Is the merchant's number even real?",
+          "problem": "Before explaining a drop, I had to know it existed. The merchant's dashboard could have been wrong, a known dashboard bug was in the change log, and the raw data was messy in ways that would quietly skew any rate computed from it.",
+          "solution": "Clean first, then reconcile against what the merchant actually sees:",
+          "steps": [
+            {
+              "name": "Clean the data",
+              "detail": "Mixed casing in statuses, routes and currencies; trailing spaces; the Philippines spelled three ways; a test merchant in production data."
+            },
+            {
+              "name": "Fill the gaps honestly",
+              "detail": "Missing USD amounts rebuilt from the exchange-rate file, with weekend gaps carried forward from the last known rate."
+            },
+            {
+              "name": "Drop what isn't settled",
+              "detail": "The last two days were cut: the change log says the nightly extract had moved earlier, so they were only partly settled."
+            },
+            {
+              "name": "Match their dashboard exactly",
+              "detail": "With the merchant's own rules (their UTC+8 day, deposits only, no filtered or pending attempts), my numbers match their export line for line."
+            }
+          ],
+          "after": "That also ruled out the dashboard bug (it only mislabeled a date filter) and a time-zone mix-up.",
+          "result": "0 mismatches with the merchant's export: the drop was real, so the question became why."
+        },
+        {
+          "title": "A drop that isn't a failure",
+          "problem": "Deposit approval went from 79.6% to 72.4%. The obvious story is that something broke, which is what the merchant believed.",
+          "solution": "Split the drop by route. On June 2 a brand-new route opened for Indonesia and Vietnam, a market the merchant had asked for. Like most first-week integrations it approves only about 54%, and it was already 28% of their deposits. Take it out and June is flat. Looking route by route also surfaced one real problem the total was hiding.",
+          "chart": {
+            "title": "Deposit approval rate, before and after 1 June",
+            "unit": "percent",
+            "metrics": [
+              {
+                "key": "before",
+                "label": "Apr–May"
+              },
+              {
+                "key": "after",
+                "label": "Jun 1–28"
+              }
+            ],
+            "rows": [
+              {
+                "label": "All deposits",
+                "values": {
+                  "before": 0.796,
+                  "after": 0.724
+                }
+              },
+              {
+                "label": "Without the new route",
+                "values": {
+                  "before": 0.796,
+                  "after": 0.793
+                }
+              },
+              {
+                "label": "Japanese cards, one card route",
+                "values": {
+                  "before": 0.746,
+                  "after": 0.548
+                },
+                "highlight": true
+              }
+            ],
+            "note": "The highlighted row is the real failure: after June 11 a processor reallocated Japanese card ranges without telling anyone, and declines spiked."
+          },
+          "after": "About 96% of the drop is arithmetic: a new, low-approval market growing inside the total. The Japanese card problem was masked because the rest of the business ran slightly ahead of its baseline.",
+          "result": "One harmless mix effect, explained, and one real failure worth about $101K, flagged to take up with the processor."
+        },
+        {
+          "title": "When the AI's math was wrong",
+          "problem": "I used Claude Code throughout. Its first cost estimate came out at about $433K, a number that would have gone straight to an angry merchant.",
+          "solution": "I re-derived the cost a second way, and the two methods disagreed. The first one priced every lost attempt at one blended average deposit, but the new route's deposits average about $300 against about $900 for the rest of the business.",
+          "example": {
+            "posting": {
+              "label": "The question",
+              "text": "How much deposit volume did the drop actually cost the merchant, June 1–28?"
+            },
+            "output": {
+              "label": "First estimate (AI-drafted)",
+              "code": "lost_attempts\n  × blended_avg_deposit\n\n≈ $433K"
+            },
+            "decision": {
+              "label": "Corrected: dollar-weighted, per route",
+              "code": "attempted_usd × baseline_usd_rate\n  − approved_usd\n\n≈ $158K"
+            },
+            "verdict": "Caught because two independent methods disagreed"
+          },
+          "result": "The memo went out with about $158K, not a number more than twice too high."
+        }
+      ],
+      "sections": [
+        {
+          "heading": "What the memo recommended",
+          "body": "Tell the merchant the drop is real but comes almost entirely from the new market they asked for, and show them the breakdown. Own the card-route failure separately and escalate it to the processor. Internally, check whether the new route's tightened risk rules are over-filtering: about a quarter of its attempts never reach a processor, which the merchant can't see and the company fully controls."
+        }
+      ],
+      "stats": [
+        {
+          "value": "96%",
+          "label": "of the drop explained by a new route's mix, not a failure"
+        },
+        {
+          "value": "$101K",
+          "label": "real loss found hiding under the total"
+        },
+        {
+          "value": "0",
+          "label": "mismatches against the merchant's own dashboard"
+        }
+      ],
+      "card_emphasis": [
+        "dashboard from raw logs",
+        "one real failure",
+        "Costed it in dollars"
+      ]
+    },
+    {
+      "id": "form_automation",
+      "name": "Form Test Automation",
+      "subtitle": "Playwright end-to-end tests and a payment-form review",
+      "short_name": "Test Automation",
+      "skills": [
+        "Playwright",
+        "TypeScript",
+        "Node.js",
+        "Test Automation",
+        "QA",
+        "Page Object Model"
+      ],
+      "tagline": "End-to-end tests that check what a form actually sends, plus a severity-ranked review of a payment form.",
+      "start": "2026-09",
+      "end": "2026-09",
+      "size": "small",
+      "featured": false,
+      "role": "Solo, a QA automation task",
+      "summary": "A QA automation task in two parts. First, automate a lead-capture form on a public demo site with Playwright: fill it, change a dropdown, screenshot it, submit, and confirm the thank-you page. Second, review a mock-up of a billing widget for a global SaaS company: find the problems, write test cases, and propose a fix for the worst one.",
+      "features": [
+        "Page objects in TypeScript, with locators chosen by accessible label",
+        "Asserts the submitted data, not just that a page loaded",
+        "Found a validation trap in the form while automating it",
+        "Seven billing-form issues ranked by severity, with a fix for the worst"
+      ],
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/playwright-form-automation"
+        }
+      ],
+      "screens_frame": "browser",
+      "screens": [
+        {
+          "src": "before-submit.jpg",
+          "caption": "The test's own screenshot, taken just before it submits"
+        }
+      ],
+      "challenges": [
+        {
+          "title": "A test that checks the result, not just the click",
+          "problem": "A form test that only checks the thank-you page appeared would pass even if a field never reached the server. Navigation happening isn't the same as the form working.",
+          "solution": "The form has no method attribute, so the browser submits it as a GET, with every field in the thank-you page's URL. The test reads that URL back and checks each value against what it typed, and it only logs success after the page's heading is confirmed visible.",
+          "example": {
+            "posting": {
+              "label": "What the test types",
+              "text": "Jane Doe · jane.doe@example.com · +1-555-0100 · Acme Corp · https://acme.com · 51-500 employees"
+            },
+            "output": {
+              "label": "Where the form sends it",
+              "code": "thank-you.html?name=…\n  &email=…&phone=…\n  &website=…\n  &number_of_employees=51-500"
+            },
+            "decision": {
+              "label": "What the test asserts",
+              "code": "params.get('name')    == 'Jane Doe'\nparams.get('website') == 'https://acme.com'\nparams.get('number_of_employees')\n                      == '51-500'"
+            },
+            "verdict": "A dropped field or a switch to POST fails the test"
+          },
+          "result": "The test proves the data arrived, which is what the form is for."
+        },
+        {
+          "title": "The form's own hint blocks it",
+          "problem": "The Website field's placeholder suggests a bare domain like \"acme.com\". Typing exactly that stopped the submission: no navigation, just a small browser tooltip.",
+          "solution": "I traced it, worked around it on purpose, and checked my other assumptions too:",
+          "steps": [
+            {
+              "name": "Find the cause",
+              "detail": "The field is type=\"url\", so the browser's own validation demands a scheme. The placeholder itself is invalid input."
+            },
+            {
+              "name": "Document it where it bites",
+              "detail": "The test uses https://acme.com, with a comment in the spec explaining why, so the next person doesn't rediscover it."
+            },
+            {
+              "name": "Test the premise, too",
+              "detail": "The bonus step changes Number of Employees from 1-10. A second test confirms 1-10 really is the default instead of assuming it."
+            },
+            {
+              "name": "Locate like a user",
+              "detail": "Fields are found by their visible labels; the one dropdown without a confirmed label uses its role instead, and the code says why."
+            }
+          ],
+          "result": "A real usability bug in the form, found by automating it, and a suite that states its assumptions."
+        },
+        {
+          "title": "Reviewing a payment form",
+          "problem": "A billing widget for a global SaaS company, given as a mock-up: find what's wrong across security, usability, performance and function, write test cases, and fix the worst problem.",
+          "solution": "I found seven issues and ranked them by severity: no country field for a global product, a card type that defaults to Visa, an amount shown with no currency, card numbers with no live validation, and more. The most severe was a missing security control: there was no CVV field at all. My fix:",
+          "steps": [
+            {
+              "name": "Add the field",
+              "detail": "A required \"Security Code (CVV)\" next to the card number, with a short hint on where to find it."
+            },
+            {
+              "name": "Tie it to the card type",
+              "detail": "4 digits for American Express, 3 for the others: the same card-type logic that should already check the card number's length."
+            },
+            {
+              "name": "Treat it as a secret",
+              "detail": "Masked while typed, and labeled as used for authorization only, never stored, as PCI DSS expects."
+            },
+            {
+              "name": "Fail fast",
+              "detail": "Block Continue until the code is well-formed, instead of a generic \"payment declined\" after a round trip."
+            }
+          ],
+          "after": "Three written test cases go with it: card numbers with dashes, an expired card, and whether the card type really drives validation.",
+          "result": "A severity-ranked review where the top finding is a security gap, not a cosmetic one."
+        }
+      ],
+      "stats": [
+        {
+          "value": "7",
+          "label": "issues found in the payment form, ranked by severity"
+        },
+        {
+          "value": "1",
+          "label": "real validation trap found by automating the form"
+        },
+        {
+          "value": "2",
+          "label": "end-to-end tests, each checking what it claims"
+        }
+      ],
+      "card_emphasis": [
+        "Page objects in TypeScript",
+        "submitted data",
+        "validation trap"
+      ]
+    },
+    {
+      "id": "arkanoid",
+      "name": "Arkanoid",
+      "subtitle": "A brick-breaker game in Java, from object-oriented design up",
+      "skills": [
+        "Java",
+        "OOP",
+        "Design Patterns",
+        "2D Graphics",
+        "Game Development"
+      ],
+      "tagline": "A brick-breaker game built from scratch in Java: my own geometry, collision physics and game loop, designed around interfaces.",
+      "start": "2023-05",
+      "end": "2023-06",
+      "size": "medium",
+      "featured": false,
+      "role": "Solo, a university course project",
+      "summary": "Built across a semester of assignments in Bar-Ilan's Object-Oriented Programming course, before my work turned to AI. There's no game engine: the course gave a window to draw on and a keyboard to read, and everything else is mine, from points and lines up to collision physics, levels and screens. About 2,700 lines of Java in 33 classes and interfaces.",
+      "features": [
+        "Three levels, from 11 balls on an easy board to a single shot at one block",
+        "A paddle with five zones that each send the ball at a different angle",
+        "Score, pause, a countdown before each level, game-over and win screens",
+        "Pick which levels to play, and in what order, from the command line"
+      ],
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/Arkanoid"
+        }
+      ],
+      "demo": {
+        "video": "demo.mp4",
+        "poster": "demo-poster.jpg",
+        "caption": "All three levels, from Wide and Easy to Blocks and Blocks."
+      },
+      "screens_frame": "browser",
+      "screens": [
+        {
+          "src": "level-1.jpg",
+          "caption": "Wide and Easy: 11 balls, a wide paddle"
+        },
+        {
+          "src": "level-2.jpg",
+          "caption": "Direct Hit: one ball, one block"
+        },
+        {
+          "src": "level-3.jpg",
+          "caption": "Blocks and Blocks: three balls, a wall of bricks"
+        }
+      ],
+      "pipeline": {
+        "intro": "One frame, 60 times a second. Each piece only knows the interface of the next one, so a new kind of object or a new screen plugs in without touching the loop.",
+        "steps": [
+          {
+            "name": "Animation runner",
+            "tech": "60 fps loop",
+            "note": "Runs any Animation: a level, the countdown, the pause screen."
+          },
+          {
+            "name": "Sprites",
+            "tech": "Sprite interface",
+            "note": "Everything on screen draws itself and moves one step."
+          },
+          {
+            "name": "Collision",
+            "tech": "Own geometry",
+            "highlight": true,
+            "note": "The ball's next step is a line; the game finds the first thing it would cross."
+          },
+          {
+            "name": "Hit",
+            "tech": "Collidable interface",
+            "note": "The object that was hit decides how the ball bounces."
+          },
+          {
+            "name": "Listeners",
+            "tech": "Observer pattern",
+            "note": "Removing the block and adding to the score react to the hit."
+          }
+        ],
+        "branches_title": "Built on top",
+        "branches": [
+          {
+            "name": "Levels",
+            "tech": "LevelInformation",
+            "note": "Each level is a class that describes its balls, paddle, blocks and background."
+          },
+          {
+            "name": "Screens",
+            "tech": "Decorator",
+            "note": "Pause, game over and you win: any animation, wrapped to stop on a key press."
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "title": "Collisions that never miss",
+          "problem": "Move the ball, then check whether it overlaps something, and a fast ball skips straight through a thin block, or ends up inside a wall.",
+          "solution": "The ball checks its path before it moves:",
+          "steps": [
+            {
+              "name": "A step is a line",
+              "detail": "From where the ball is to where its speed would take it next."
+            },
+            {
+              "name": "Find the first hit",
+              "detail": "Intersect that line with the edges of every object's rectangle, using my own line and rectangle classes, and keep the point closest to the ball."
+            },
+            {
+              "name": "Let the object answer",
+              "detail": "The block, wall or paddle that was hit returns the new velocity: a block flips the direction depending on which edge was hit."
+            },
+            {
+              "name": "Check again",
+              "detail": "After a bounce, the new path is checked too, so a ball hitting a corner doesn't slip through the second wall."
+            }
+          ],
+          "result": "The ball never passes through anything, however fast it moves."
+        },
+        {
+          "title": "Aiming with the paddle",
+          "problem": "If the paddle bounces the ball like a wall, the player can only decide whether the ball comes back, not where it goes.",
+          "solution": "The paddle is split into five zones. The middle sends the ball straight up and the outer zones send it out at angles up to 60 degrees, while the ball keeps its speed. The angle and speed are turned back into a velocity by one small Velocity method.",
+          "result": "Where the ball lands on the paddle decides where it goes, so the player can aim."
+        },
+        {
+          "title": "Game events without tangled code",
+          "problem": "One hit has several effects: the block disappears, the score goes up, and a ball that falls off the bottom is lost. If the block itself does all that, it has to know about the score, the level and the game.",
+          "solution": "A block only announces that it was hit. Separate listeners react: one removes the block, one adds 5 points, and the invisible strip at the bottom of the screen has one that removes the ball. The level counts what's left and ends when the blocks or the balls run out.",
+          "result": "A new effect, like a sound or a power-up, is a new listener; the block's code doesn't change."
+        }
+      ],
+      "stats": [
+        {
+          "value": "~2,700",
+          "label": "lines of Java, no game engine"
+        },
+        {
+          "value": "33",
+          "label": "classes and interfaces"
+        },
+        {
+          "value": "3",
+          "label": "levels, playable in any order"
+        }
+      ],
+      "card_emphasis": [
+        "Three levels",
+        "five zones",
+        "countdown"
+      ],
+      "dot": 0.4
+    }
+  ]
+}
