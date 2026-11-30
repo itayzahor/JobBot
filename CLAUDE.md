@@ -930,8 +930,10 @@ inside `site/itayzahor/`, never from the JobBot root.
     the card tier - Cancer Atlas and Video Platform 0.6, Arkanoid 0.4 (user, 2026-11-30: size = build time, a semester outweighs a week; cards follow it too - Arkanoid has a medium card, but Desktop Dictation keeps its medium card despite one week, as the paid contract); the color
     is blended along the ramp by diameter, so a bigger dot is always darker. A key
     ("Bigger dot = longer build" - dot size means build time, user 2026-11-30; three sample dots) sits above the newest project and moves with the
-    side timeline: the text level with the top of Job Bot's card when that card is centered (measured
-    - card height, plus the sticky timeline's offset before it pins), then the three dots stacked on
+    side timeline: the text level with the top of Job Bot's card (half the measured card height above
+    the first dot). The side timeline is anchored to the cards, not to the middle of its sticky box:
+    the current dot sits level with its card's center, also at page load (header showing) and before
+    the box pins - it used to sit ~380 px below Job Bot's card on load. Then the three dots stacked on
     the line, growing upward, then the line. On phones it's one row above the strip. The line runs
     only from the newest project to the oldest. Year labels: anything ongoing or ending in the current year is under
     "Now" - the current year never gets its own label. The
