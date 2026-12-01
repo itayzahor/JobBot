@@ -26,8 +26,13 @@ mcp = MCPServer(
     "jobbot",
     instructions=(
         "Tracks the user's job search: jobs scraped from LinkedIn/Indeed and their status "
-        "(new -> applied -> process). Find a job with search_jobs before acting on it, and if "
-        "more than one job plausibly matches, ask the user which one instead of guessing. "
+        "(new -> applied -> process). Whenever the user mentions a company, a role, an "
+        "application or an interview - even in passing, even without asking about the data - "
+        "look it up with search_jobs (then get_job for the match) before answering, so the "
+        "answer uses what JobBot knows: status, dates, the posting, the user's notes. The same "
+        "when a message contains 'JB' (the user's shorthand for 'check JobBot'). Find a job "
+        "with search_jobs before acting on it, and if more than one job plausibly matches, ask "
+        "the user which one instead of guessing. "
         "Whenever a question depends on the user's own background (fit for a job, interview "
         "prep, which projects to mention), call get_profile first instead of guessing."
     ),
@@ -87,8 +92,12 @@ def search_jobs(
     status: str = "",
     limit: int = 20,
 ) -> list[dict]:
-    """Search the job tracker. All filters are optional, case-insensitive substring matches,
-    combined with AND.
+    """Search the user's job tracker. Call this whenever the user mentions a company, a job
+    title, an application or an interview (or writes 'JB'), before answering - even when they
+    don't ask about the data: their status, dates and notes for that job usually change the
+    answer. Then call get_job on the match. Searching by company alone is usually enough.
+
+    All filters are optional, case-insensitive substring matches, combined with AND.
 
     - company / title: match the company name or job title.
     - keyword: match anywhere in the job description (e.g. "RAG", "Kubernetes").

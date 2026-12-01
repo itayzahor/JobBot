@@ -1026,6 +1026,34 @@ inside `site/itayzahor/`, never from the JobBot root.
     source headers had the user's ID number; removed from the whole history (and the submission zip
     dropped) on 2026-11-29, force-pushed with the user's OK.
 
+## To do
+- **Resume tailoring feedback step** (user, 2026-12-01): learn from what the user changes. Every
+  AI draft is stored (`<id>.draft.json`) next to the version the user approved, with
+  `main_at_start` - compare them (About Me rewritten? projects swapped? bullets/skills added or
+  dropped?) and turn the recurring edits into prompt/code fixes, plus an eval set to test them.
+- **About Me wording** (user, 2026-12-01): some formats and words the agent writes aren't liked.
+  First collect the concrete ones from the user (the feedback step above will also surface them),
+  then add them to `_ABOUT_RED_FLAGS` / the prompt in `tailor.py` and regression-test on the 3
+  test jobs.
+- **Add a job: from the MCP server, and without a link** (user, 2026-12-01). An `add_job` MCP tool
+  wrapping the same logic as `POST /add_job` (so the model can add a job mentioned in chat), and a
+  link made optional on both paths - e.g. a job a relative sent by email to apply for. A job with
+  no URL needs another id (hash of `manual:` + company + title + date?) and `site='manual'`; the
+  dashboard's "Open listing" must handle a missing URL; dedup then rests on content (`dedup.py`).
+- **The MCP client doesn't always look a job up** (user, 2026-12-01): talking about a job in Claude
+  Desktop doesn't reliably trigger `search_jobs`/`get_job`. Chosen: (1) + (2), plus "JB" in a
+  message as the user's explicit "check JobBot" keyword. (1) done 2026-12-01; (2) is the user's
+  Claude Desktop setting. Reconsider (3)/(4) only if this wastes context or time. Options, cheapest first: (1) reword
+  the `search_jobs` docstring and the server `instructions` as a trigger ("call this whenever the
+  user mentions a company, role or interview, before answering"); (2) a Claude Desktop Project with
+  standing instructions to check JobBot first - Project instructions are always in context, server
+  instructions may not be; (3) a `job_context(company)` prompt the user picks from the menu, like
+  `interview_prep`; (4) one `find_job` tool returning the full best match, so a lookup is one call.
+- **"Tell me about yourself / why this job" paragraph** (user, 2026-11-12): the tailoring agent
+  also writes one per job, for application forms and interviews.
+- **Gmail Inbox:** when an interview email arrives for a job that was closed by a guess, switch it
+  automatically (today: Reopen on the Closed tab).
+
 ## Rejected: Secret Hunter (secrethunter.io)
 Investigated as an extra source; not pursued. Its `/jobs/search` endpoint has no public API - the
 frontend calls it via POST with an `x-recaptcha-verified-token` header, and the server 403s
