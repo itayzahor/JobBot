@@ -25,11 +25,18 @@ app.register_blueprint(resume_web.bp)
 _DESC_HEADER_RE = re.compile(r"^#{1,6}\s*(.+)$", re.MULTILINE)
 _DESC_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _DESC_BULLET_RE = re.compile(r"^[*\-•]\s+", re.MULTILINE)
+_DESC_BLANK_LINES_RE = re.compile(r"\n{3,}")
 
 
 @app.template_filter("format_description")
 def format_description(text: str | None) -> Markup:
-    formatted = str(escape(text or ""))
+    # Scraped descriptions come with runs of 5-11 newlines, often with spaces between them, and
+    # the page shows them as-is (white-space: pre-wrap) - long empty gaps to scroll past. Trim
+    # every line and allow at most one blank line in a row (two newlines). Display only: the
+    # stored text is untouched.
+    text = "\n".join(line.strip() for line in (text or "").replace("\r", "").split("\n"))
+    text = _DESC_BLANK_LINES_RE.sub("\n\n", text).strip()
+    formatted = str(escape(text))
     formatted = _DESC_HEADER_RE.sub(r'<span class="desc-heading">\1</span>', formatted)
     formatted = _DESC_BOLD_RE.sub(r"<strong>\1</strong>", formatted)
     formatted = _DESC_BULLET_RE.sub("• ", formatted)
