@@ -18,7 +18,11 @@
       "size": "xlarge",
       "featured": true,
       "role": "Solo project",
-      "summary": "Most job listings ask for more experience than a new graduate has, and filtering them by hand took hours every week. JobBot scrapes LinkedIn and Indeed every few hours, has an LLM read what each posting really requires, and shows only the jobs worth applying to. It grew into my whole job-search workflow: a tracker Claude can talk to, an agent that keeps it up to date from my email, and an agent that tailors my resume to each job.",
+      "why": {
+        "label": "The goal",
+        "goal": "Spend my job-search time applying and interviewing, not searching and doing paperwork.",
+        "text": "Job hunting as a new graduate is a job in itself. Most listings ask for years I don't have, and filtering them out by hand took hours every week. Every application needs a tailored resume, and the replies are scattered across my inbox. So I built a set of agents and workflows that take those chores off my hands."
+      },
       "links": [
         {
           "label": "GitHub",
@@ -28,22 +32,23 @@
       "status": "In active development. This page covers the parts that are finished.",
       "features": [
         "Scrapes LinkedIn and Indeed every 6 hours, without me",
-        "An LLM screens every posting for experience and field",
-        "Claude can search and update the tracker in plain language",
+        "An LLM screens out jobs that need more experience or a different field",
+        "A dashboard tracks every job through its stages: new, applied, in process, closed",
+        "Claude can search and update my jobs in plain language",
+        "An agent reads my email and updates each job's status",
         "One click drafts a resume tailored to the posting"
       ],
       "pipeline": {
-        "intro": "A self-throttling pipeline on my own laptop, no server: a scheduled task fires every 15 minutes and almost always exits at once. Everything else is built on the job tracker it fills.",
         "steps": [
           {
             "name": "Schedule",
-            "tech": "Windows Task Scheduler",
+            "tech": "Task Scheduler",
             "note": "Scrapes once 6 hours have passed, and widens the window after the laptop was off."
           },
           {
             "name": "Scrape",
-            "tech": "JobSpy · LinkedIn, Indeed",
-            "note": "Each search term and site separately; the same job on both sites is merged."
+            "tech": "JobSpy",
+            "note": "LinkedIn and Indeed, one search term at a time. The same job on both sites is merged."
           },
           {
             "name": "Rule filters",
@@ -52,17 +57,17 @@
           },
           {
             "name": "LLM judge",
-            "tech": "Gemini · structured output",
+            "tech": "Gemini",
             "highlight": true,
-            "note": "Years required and field fit. Python makes the final call."
+            "note": "Judges years required and field fit as structured output. Python makes the final call."
           },
           {
-            "name": "Tracker",
+            "name": "Database",
             "tech": "SQLite",
-            "note": "Checked before any API call, so no job is judged twice."
+            "note": "Every job and its status. Skips jobs it has already seen, and clears out old ones on its own."
           }
         ],
-        "branches_title": "Built on the tracker",
+        "branches_title": "Built on the database",
         "branches": [
           {
             "name": "Dashboard",
@@ -72,7 +77,7 @@
           {
             "name": "MCP server",
             "tech": "MCP Python SDK",
-            "note": "Claude searches and updates the tracker, and preps interviews from the posting."
+            "note": "Claude searches and updates the database, and preps interviews from the posting."
           },
           {
             "name": "Gmail agent",
@@ -87,8 +92,55 @@
         ]
       },
       "conversation": {
-        "title": "Talking to the tracker",
-        "intro": "Claude Desktop works with the tracker through the MCP server. A made-up example:",
+        "title": "MCP",
+        "intro": "The job database is also an MCP server. Claude Desktop uses it to search and update my jobs in plain language, and my Gmail agent, built with LangGraph, uses the same server with only the read tools, so it can't change anything.",
+        "tools": [
+          {
+            "group": "Read",
+            "name": "search_jobs",
+            "note": "Find jobs by company, title, keyword or status"
+          },
+          {
+            "group": "Read",
+            "name": "get_job",
+            "note": "The full posting, status and my notes"
+          },
+          {
+            "group": "Read",
+            "name": "get_stats",
+            "note": "Counts per status, and when the scraper last ran"
+          },
+          {
+            "group": "Update",
+            "name": "mark_applied",
+            "note": "Record an application made outside the dashboard"
+          },
+          {
+            "group": "Update",
+            "name": "move_to_process",
+            "note": "An interview or home task, with a note"
+          },
+          {
+            "group": "Update",
+            "name": "add_note",
+            "note": "Append a dated note to a job"
+          },
+          {
+            "group": "Profile",
+            "name": "get_profile",
+            "note": "My skills and projects, the source of truth"
+          },
+          {
+            "group": "Profile",
+            "name": "suggest_profile_update",
+            "note": "New facts go to a review list, never straight in"
+          },
+          {
+            "group": "Prompt",
+            "name": "interview_prep",
+            "note": "Prep from the posting and my notes on the process"
+          }
+        ],
         "turns": [
           {
             "role": "user",
@@ -96,7 +148,7 @@
           },
           {
             "role": "tool",
-            "text": "search_jobs(query=\"Acme Robotics\")",
+            "text": "search_jobs(company=\"Acme Robotics\")",
             "detail": "Junior Backend Engineer · Acme Robotics · applied"
           },
           {
@@ -108,49 +160,22 @@
             "role": "assistant",
             "text": "Done: Junior Backend Engineer at Acme Robotics is now under Processes, with Wednesday's interview noted. Want me to prepare you from the posting? It leans on REST APIs and PostgreSQL."
           }
-        ]
+        ],
+        "after": "Evaluation"
       },
       "challenges": [
         {
+          "skill": "Prompt engineering",
           "title": "The model contradicted itself",
-          "problem": "I first asked Gemini for the years a posting requires and a yes/no on whether it fits. Testing it on real postings showed it would sometimes answer \"1 year\", which is within my limit, and \"doesn't fit\" in the same reply. Its decision disagreed with its own evidence.",
-          "solution": "Never ask the model for the decision. It reports separate judgments, the years required (the lower bound of a range, explicit numbers only) and whether the role is in my field, and one line of Python decides.",
-          "example": {
-            "posting": {
-              "label": "A made-up posting",
-              "text": "Junior Backend Engineer, Acme Robotics. You'll build the REST APIs behind our fleet dashboard. Requirements: B.Sc. in Computer Science. 1–3 years of experience with Python or Go. Nice to have: Docker.",
-              "highlight": "1–3 years of experience"
-            },
-            "output": {
-              "label": "What Gemini returns",
-              "code": "{\n  \"years_estimate\": 1,\n  \"relevant_background\": true,\n  \"student_only\": false\n}"
-            },
-            "decision": {
-              "label": "What decides",
-              "code": "j = response.parsed\nfit = (j.years_estimate <= MAX_YEARS_EXPERIENCE  # 1 <= 1\n       and j.relevant_background)               # True\nif j.student_only:\n    fit = False"
-            },
-            "verdict": "Shown on my dashboard"
-          },
-          "result": "The decision can't disagree with the evidence it came from."
+          "problem": "At first the model decided on its own whether a job fits. Testing it on real postings showed it sometimes contradicted itself: the requirement it found said yes, its decision said no.",
+          "solution": "I split the work. The LLM only finds: it returns structured output with the years of experience the posting asks for, whether the role is in my field, and whether it's only for students. Then a few lines of Python read those fields and decide whether the job reaches my dashboard.",
+          "result": "The LLM finds, the code decides."
         },
         {
+          "skill": "Evaluation",
           "title": "Is the new prompt actually better?",
-          "problem": "A prompt change that fixes the posting in front of you can quietly break others. Eyeballing a handful of jobs proves nothing, and comparing against the model's own earlier answers just measures agreement with itself.",
-          "solution": "I built an evaluation harness that scores every prompt variant against my real decisions on the dashboard: jobs I applied to should be shown, jobs I deleted shouldn't.",
-          "steps": [
-            {
-              "name": "Recall first",
-              "detail": "Hiding a job I'd apply to is worse than showing one I won't, so recall decides and precision breaks ties."
-            },
-            {
-              "name": "Confidence intervals",
-              "detail": "Every recall comes with a 95% interval, so a small gap isn't mistaken for a real one."
-            },
-            {
-              "name": "Measure the noise",
-              "detail": "Re-running identical prompts showed about 3 in 10 borderline jobs flip on their own, so a difference of a few jobs is noise."
-            }
-          ],
+          "problem": "A prompt change that fixes one posting can quietly break others, and checking a handful of jobs by eye proves nothing.",
+          "solution": "I built an evaluation harness that scores each prompt version against my real decisions: jobs I applied to should be shown, jobs I deleted shouldn't. Hiding a job I'd apply to is the worse mistake, so recall decides and precision breaks ties. Re-running the same prompt showed that a difference of a few jobs is noise, so only clear wins count.",
           "chart": {
             "title": "Prompt variants on the same labeled jobs",
             "metrics": [
@@ -188,28 +213,28 @@
                 }
               },
               {
-                "label": "Quote the sentence first",
+                "label": "Quote first",
                 "values": {
                   "recall": 1.0,
                   "precision": 0.241
                 }
               },
               {
-                "label": "+ judge the field too",
+                "label": "+ a second judgment",
                 "values": {
                   "recall": 0.971,
                   "precision": 0.27
                 }
               },
               {
-                "label": "+ \"juniors welcome\" exception",
+                "label": "+ an exception rule",
                 "values": {
                   "recall": 1.0,
                   "precision": 0.27
                 }
               },
               {
-                "label": "+ exception capped (promoted)",
+                "label": "+ exception narrowed (promoted)",
                 "values": {
                   "recall": 1.0,
                   "precision": 0.309
@@ -219,9 +244,10 @@
             ],
             "note": "Precision stays low on purpose: most jobs I delete are a fine match on paper, removed for reasons a posting can't show."
           },
-          "result": "Promoted a prompt that never hides a job I'd apply to and lets in fewer I wouldn't, and turned down a later one that fixed the two cases it targeted but hid a job I'd applied to."
+          "result": "Promoted a prompt that never hides a job I'd apply to and shows fewer I wouldn't. A later version fixed the cases it targeted but hid one job I'd applied to, so it was turned down."
         },
         {
+          "skill": "Resume tailoring",
           "title": "An AI that tailors my resume, and can't lie on it",
           "problem": "Every posting deserves a resume aimed at it, and doing that by hand doesn't scale. But an LLM asked to \"tailor\" a resume will happily invent experience.",
           "solution": "The model only chooses. Everything it can put on the page is content I approved:",
@@ -248,44 +274,6 @@
             }
           ],
           "result": "A tailored draft in under 20 seconds, with nothing on it I can't defend in an interview."
-        },
-        {
-          "title": "Things that broke silently",
-          "problem": "A pipeline that runs while I'm not looking fails quietly. The dashboard just shows fewer jobs, and nothing says why.",
-          "solution": "Each of these was found by noticing something missing, then fixed at the cause:",
-          "steps": [
-            {
-              "name": "Every LinkedIn date was empty",
-              "detail": "The scraping library looked for one HTML class; with a time filter set, LinkedIn renders the date under another. I patched the parser at import."
-            },
-            {
-              "name": "One missing value stopped every scrape",
-              "detail": "A single job without a company crashed each run, and a crashed run never records that it ran. Each job is now handled on its own and logged."
-            },
-            {
-              "name": "The same job, twice",
-              "detail": "One posting on both sites has two URLs and slightly different text. Fuzzy matching within the same company and title merges them."
-            },
-            {
-              "name": "The laptop was asleep",
-              "detail": "After a gap, the next run widens its time window to cover what was posted meanwhile."
-            }
-          ],
-          "result": "Each failure now either fixes itself or shows up in the log."
-        }
-      ],
-      "stats": [
-        {
-          "value": "1.00",
-          "label": "recall: every job I applied to is still shown by the filter"
-        },
-        {
-          "value": "0.24 → 0.31",
-          "label": "precision, from the original prompt to the promoted one"
-        },
-        {
-          "value": "< 20 s",
-          "label": "for a tailored, checked resume draft"
         }
       ],
       "card_emphasis": [
@@ -299,7 +287,8 @@
         1,
         4,
         6
-      ]
+      ],
+      "next": "Learning from feedback: every AI resume draft is saved next to the version I actually sent, so my edits can become an evaluation set for the resume agent."
     },
     {
       "id": "scanmate",

@@ -44,7 +44,11 @@ MEDIA_URL = "/portfolio-media"
 # links are optional: private client work has nothing public to link to
 REQUIRED = ("id", "tagline", "start", "size", "role", "summary")
 # Optional page blocks, passed to the site as-is (after media paths are resolved)
-BLOCK_KEYS = ("status", "features", "demo", "screens", "screens_frame", "architecture", "pipeline", "conversation",
+BLOCK_KEYS = (# the page's opening: why the project exists (label, bolded goal, background)
+              "why",
+              "status", "features",
+              # one line at the end of the page: what comes next
+              "next", "demo", "screens", "screens_frame", "architecture", "pipeline", "conversation",
               "challenges", "stats", "sections",
               # the /projects card: its own lines (what the project does), else which resume bullets
               # to show (default: all); and phrases to bold
@@ -99,6 +103,9 @@ def _check_entry(entry: dict, problems: list[str]) -> None:
     """Append every problem found in one portfolio entry."""
     pid = entry.get("id", "?")
     for field in REQUIRED:
+        # a page that opens with 'why' can say what it does with 'features' alone
+        if field == "summary" and entry.get("why") and entry.get("features"):
+            continue
         if not entry.get(field):
             problems.append(f"{pid}: '{field}' is missing or empty")
     for link in entry.get("links", []):
@@ -120,6 +127,9 @@ def _check_entry(entry: dict, problems: list[str]) -> None:
         problems.append(f"{pid}: 'dot' must be a fraction of the biggest dot, between 0 and 1")
     if not isinstance(entry.get("featured", False), bool):
         problems.append(f"{pid}: 'featured' must be true or false")
+    why = entry.get("why")
+    if why is not None and not (isinstance(why, dict) and why.get("goal") and why.get("text")):
+        problems.append(f"{pid}: 'why' needs 'goal' and 'text' (and optionally 'label')")
 
     # Page blocks
     for s in entry.get("sections") or []:

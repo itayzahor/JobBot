@@ -977,6 +977,26 @@ inside `site/itayzahor/`, never from the JobBot root.
     "Now" - the current year never gets its own label. The
     timeline strips use `overflow: clip`, not `hidden`: clicking a name focuses its button, and the
     browser used to scroll a `hidden` box to it, knocking the timeline out of line with the cards.
+  - **Every page opens with `why`** (2026-12-01, user: think in pain -> answer / goals):
+    `{label, goal, text}` - a label, one bolded goal line, 2-3 sentences of background - shown
+    full width above the overview, which then reads as "What it does": numbered `features`
+    (numbers, not checks - the parts of the system; no links to sections, user: too much), and
+    `summary` may be empty when `why` + `features` exist (JobBot has none). Label by project kind:
+    personal "The goal", degree project "Why this project" (why the topic, what appealed),
+    course projects "The assignment", hiring exercises "The brief", contract "The client's
+    problem". JobBot is done; the others wait on the user's background answers.
+  - **Skill-titled sections** (2026-12-01, user: show the skills, not "hard parts"): a challenge with
+    `skill` gets its own section headed by it (no "01", no eyebrow), with optional per-challenge
+    `stats`; `conversation.after` places the chat after the section with that skill. JobBot:
+    Architecture -> Prompt engineering (the LLM finds, the code decides - no filter rules shown) ->
+    Evaluation (the chart) -> MCP (tool list grouped Read/Update/Profile/Prompt via
+    `conversation.tools`, the Gmail agent line, then the chat) -> Resume tailoring. Reliability was
+    cut (user, 2026-12-01). No top-level stats; Evaluation has no stat cards either (the chart
+    shows them), and its chart rows use generic labels ("+ a second judgment", "+ an exception rule")
+    so the filter's rules stay off the page. A top-level `next` line closes the page ("Learning from
+    feedback": AI resume drafts vs what was sent -> an eval set for the resume agent). The
+    architecture section has no eyebrow and its pipeline cards show tech as chips, no step numbers.
+    "Tracker" was renamed "database" on the page (it meant the SQLite data, not the dashboard).
   - `/projects/<id>` is one template of optional blocks, in this order: overview (`summary`,
     `features`, `demo` looping video + YouTube link), `screens`, `architecture` (client + services
     with link labels, optional `store`/`parts`), `challenges` (problem / what I did / `steps` /
