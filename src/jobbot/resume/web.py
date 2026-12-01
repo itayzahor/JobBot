@@ -117,6 +117,31 @@ def preview():
     return jsonify(html=html, errors=errors, warnings=check.warnings)
 
 
+# Sidebar group names that differ from their pool group's name (same map as the editor's).
+_GROUP_ALIASES = {"Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming",
+                  "Testing": "Development Tools"}
+
+
+@bp.route("/resume/pool/add", methods=["POST"])
+def pool_add():
+    """Add a typed skill to the skill pool, under the pool group matching the sidebar group it was
+    typed into (a new pool group if none matches). Returns the updated pool."""
+    payload = request.get_json(force=True)
+    item, group = str(payload.get("item", "")).strip(), str(payload.get("group", "")).strip()
+    if not item or not group:
+        return jsonify(error="Type a skill name (and give the group a name first)."), 400
+    blocks = content.load_blocks()
+    pool = blocks["skill_pool"]
+    if not any(item.lower() == i.lower() for g in pool for i in g["items"]):
+        name = _GROUP_ALIASES.get(group, group)
+        target = next((g for g in pool if g["group"] == name), None)
+        if target is None:
+            pool.append(target := {"group": name, "items": []})
+        target["items"].append(item)
+        content.save_json(paths.RESUME_BLOCKS_PATH, blocks)
+    return jsonify(pool=pool)
+
+
 # ---------- main resume ----------
 
 @bp.route("/resume")

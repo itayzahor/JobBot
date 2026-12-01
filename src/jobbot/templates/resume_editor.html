@@ -207,7 +207,7 @@
 
     <details class="panel section" id="skills-panel">
       <summary><h2>Skills sidebar</h2><span class="sum" id="skills-sum"></span></summary>
-      <p class="hint">Only skills from your skill pool can be added.</p>
+      <p class="hint">Each group lists its own skills from your pool. A skill you type that isn't in the pool is added to it (this group), so it can be used on any resume.</p>
       <div id="skills"></div>
       <div class="add-row"><button type="button" id="group-add">Add group</button></div>
     </details>
@@ -240,7 +240,10 @@
 const BLOCKS = {{ blocks|tojson }};
 const SAVED = {{ selection|tojson }};
 const PROJECTS = Object.fromEntries(BLOCKS.projects.map(p => [p.id, p]));
-const POOL = BLOCKS.skill_pool;
+let POOL = BLOCKS.skill_pool;
+// Sidebar group names that differ from their pool group's name.
+const GROUP_ALIASES = { "Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming", "Testing": "Development Tools" };
+const poolGroupFor = name => { const n = (name || "").trim(); return POOL.find(g => g.group === n || g.group === GROUP_ALIASES[n]); };
 const MODE = {{ mode|tojson }};          // "main" or "job"
 const MAIN = {{ main|tojson }};          // the current main resume - what a job resume is compared to
 let jobStatus = {{ (record.status if record and record.created_at else "none")|tojson }};
@@ -385,11 +388,16 @@ function renderProjects() {
 
 function renderSkills() {
   const used = new Set(state.skills.flatMap(g => g.items));
-  const options = POOL.map(g => {
-    const items = g.items.filter(i => !used.has(i));
-    return items.length ? `<optgroup label="${esc(g.group)}">${items.map(i => `<option>${esc(i)}</option>`).join("")}</optgroup>` : "";
-  }).join("");
-  document.getElementById("skills").innerHTML = state.skills.map((g, gi) => `
+  // A group's list holds only its own pool group's skills; a group with no pool match lists all.
+  const optionsFor = name => {
+    const own = poolGroupFor(name);
+    if (own) return own.items.filter(i => !used.has(i)).map(i => `<option>${esc(i)}</option>`).join("");
+    return POOL.map(g => {
+      const items = g.items.filter(i => !used.has(i));
+      return items.length ? `<optgroup label="${esc(g.group)}">${items.map(i => `<option>${esc(i)}</option>`).join("")}</optgroup>` : "";
+    }).join("");
+  };
+  document.getElementById("skills").innerHTML = state.skills.map((g, gi) => { const options = optionsFor(g.group); return `
     <div class="group">
       <div class="row"><input type="text" class="group-name" data-g="${gi}" value="${esc(g.group)}">
         <button type="button" class="icon" data-act="g-up" data-g="${gi}" title="Move up">↑</button>
@@ -400,7 +408,9 @@ function renderSkills() {
         <button type="button" data-act="s-del" data-g="${gi}" data-i="${ii}" title="Remove">✕</button></span>`).join("")}</div>
       ${options ? `<div class="row"><select class="skill-add" data-g="${gi}">${options}</select>
         <button type="button" data-act="s-add" data-g="${gi}">Add skill</button></div>` : ""}
-    </div>`).join("");
+      <div class="row"><input type="text" class="skill-type" data-g="${gi}" placeholder="Or type a skill">
+        <button type="button" data-act="s-type" data-g="${gi}">Add</button></div>
+    </div>`; }).join("");
 }
 
 function renderAll() { renderProjects(); renderSkills(); renderAboutOptions(); renderChanges(); renderDraftLoadButton(); renderSummaries(); schedulePreview(); }
@@ -542,10 +552,31 @@ document.getElementById("editor").addEventListener("click", e => {
     case "s-up": move(grp.items, i, -1); break;
     case "s-del": grp.items.splice(i, 1); break;
     case "s-add": grp.items.push(document.querySelector(`select.skill-add[data-g="${g}"]`).value); break;
+    case "s-type": addTypedSkill(g); return;
     default: return;
   }
   renderAll();
 });
+
+// A typed skill: use the pool's spelling if it's already there, otherwise add it to the pool
+// (under this group's pool group) on the server first - check() refuses skills outside the pool.
+async function addTypedSkill(g) {
+  const input = document.querySelector(`input.skill-type[data-g="${g}"]`);
+  const text = input.value.trim(); if (!text) return;
+  const grp = state.skills[g];
+  const known = POOL.flatMap(x => x.items).find(i => i.toLowerCase() === text.toLowerCase());
+  const item = known || text;
+  if (state.skills.some(x => x.items.includes(item))) { alert(`"${item}" is already on the sidebar.`); return; }
+  if (!known) {
+    const res = await fetch("{{ url_for('resume.pool_add') }}", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ group: grp.group, item }) });
+    const data = await res.json();
+    if (!res.ok) { alert(data.error || "Couldn't add the skill"); return; }
+    POOL = BLOCKS.skill_pool = data.pool;
+  }
+  grp.items.push(item);
+  renderAll();
+}
 
 // ---------- preview ----------
 const frame = document.getElementById("preview");

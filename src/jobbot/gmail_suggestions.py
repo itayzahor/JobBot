@@ -48,6 +48,12 @@ class Card:
         return self.emails[-1]
 
     @property
+    def rejected(self) -> bool:
+        """The latest status-bearing email is a rejection - the Inbox shows its change in red."""
+        types = [e["type"] for e in self.emails if e["type"] in _STATUS_TYPES]
+        return bool(types) and types[-1] == "rejection"
+
+    @property
     def visible(self) -> bool:
         """Worth showing: it changes something, or it's outreach the user may want to read."""
         return self.action != "none" or bool(self.notes) or self.latest["type"] == "recruiter_outreach"

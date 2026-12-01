@@ -247,6 +247,7 @@
         }
     
         .badge.action { background: var(--green-soft); color: var(--green); }
+        .badge.action.rejected { background: var(--red-soft); color: var(--red); }
         .badge.status { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
         .badge.guess { background: #fff7ed; color: #c2410c; }
         .evidence {
@@ -292,7 +293,7 @@
         <h2>{{ latest.role or '(role not stated)' }} — <span class="company">{{ latest.company or '(company not stated)' }}</span></h2>
         {% endif %}
         <div class="meta">
-            {% if card.action != 'none' %}<span class="badge action">{{ action_labels[card.action] }}{% if card.action == 'add_job' %} as {{ card.new_status }}{% endif %}</span>{% endif %}
+            {% if card.action != 'none' %}<span class="badge action{% if card.rejected %} rejected{% endif %}">{{ action_labels[card.action] }}{% if card.action == 'add_job' %} as {{ card.new_status }}{% endif %}</span>{% endif %}
             {% if card.job %}<span class="badge status">now: {{ card.job.status }}</span>
             {% elif latest.type != 'recruiter_outreach' %}<span class="badge status">not in JobBot</span>{% endif %}
             {% if card.guessed_between %}<span class="badge guess">guess - {{ card.guessed_between|length }} possible jobs</span>{% endif %}

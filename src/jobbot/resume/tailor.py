@@ -157,7 +157,8 @@ Work in this order:
    Machine Learning, Artificial Intelligence). Courses go only in that group.
    Order ALL groups - including Relevant Coursework, AI-Assisted Development and Development Tools -
    from most to least relevant to THIS job; the least relevant group is cut first if space runs
-   out.
+   out. Relevant Coursework is never in the middle: put it first when the courses are among the
+   strongest evidence for this job, otherwise last.
    extras: then rank up to 10 MORE skills (not already used), most relevant to this kind of job
    first, layer "extra", because = what they show. ONLY skills in the "fillers" lists of the 2
    projects you chose - the ones the candidate is comfortable talking about from a project on this
@@ -421,6 +422,7 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
     _fix_lonely_groups(skills, blocks, fillers, extras_set, reasons)
     extras_added += [i for i in extras_set if i not in extras_added]  # top-ups are trimmed first too
     reasons["_extras_order"] = extras_added
+    _place_coursework(skills)
     for g in skills:
         if "Java" in g["items"]:  # the user's interview language - always the first one listed
             g["items"].remove("Java")
@@ -440,6 +442,20 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
         if label.endswith("(personal)") and re.search(r"\bBrings\b", text):
             notes.append(f'{label} uses the "Brings X, Y, and Z" list - a verb-led sentence reads better')
     return {"about": draft.about.strip(), "projects": chosen, "skills": skills}, drop_order
+
+
+def _place_coursework(skills: list[dict]) -> None:
+    """Relevant Coursework reads oddly between skill groups (user, 2026-11-30): it goes first or
+    last - last being just above the template's Languages section. Whichever end is nearer the
+    position the model ranked it at; a tie goes last."""
+    idx = next((i for i, g in enumerate(skills) if g["group"] == COURSEWORK_GROUP), None)
+    if idx is None or idx in (0, len(skills) - 1):
+        return
+    group = skills.pop(idx)
+    if idx < len(skills) - idx:
+        skills.insert(0, group)
+    else:
+        skills.append(group)
 
 
 _SHORTEN_INSTRUCTION = """You shorten a resume's About Me paragraph so it fits its space. Keep the

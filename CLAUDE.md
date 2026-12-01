@@ -682,6 +682,7 @@ files (code comments, prompt examples and tests use made-up companies).**
   | interview invite / home assignment | -> applied, then process | -> process + note | append note |
   | rejection | -> closed | -> closed | append dated note |
   | recruiter outreach | shown in Inbox, no DB action | | |
+  A card whose latest status email is a rejection shows its change badge in red, not green.
 - **Decisions:**
   1. Rejection of a not-yet-interviewed application -> **`closed`** status (own tab), so Applied
      only shows applications still waiting on an answer. Rejection of a `process` row is a dated note
@@ -743,6 +744,15 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   that fails any check is never saved. **Editing a bullet on this page changes its approved wording**
   in `blocks.json` (sent as `{project, old, new}` replacements, confirmed in a dialog) - main is
   the master copy. Open/Download PDF serve `data/resume/main.pdf` as "<name>.pdf".
+- **Adding skills in the editor:** each sidebar group's "Add skill" list shows only its own pool
+  group (matched by name, with aliases like Databases -> Data; an unmatched group lists the whole
+  pool). A skill can also be typed: if it isn't in the pool, `POST /resume/pool/add` adds it to
+  that pool group in `blocks.json` first (so `check()` accepts it) - it's then usable on every
+  resume, and like any new skill it isn't a filler of any project.
+- **Relevant Coursework** in the pool is the full CS-department transcript (Jewish-studies electives
+  left out), not a selection. The tailoring agent puts the coursework group first or last
+  (`tailor._place_coursework`, whichever end is nearer the model's ranking) - never between skill
+  groups; last means just above Languages.
 - **Per-job resumes** (`/resume/job/<id>`, same `resume_editor.html` in `mode="job"`): a "Resume"
   button on New / Applied / Processes cards ("Resume (draft)" / green "Resume ✓" once one exists).
   Opens the editor starting from the current main resume, plus the job (posting link, collapsible
