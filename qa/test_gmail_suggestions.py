@@ -81,9 +81,12 @@ def main() -> None:
     in_process = add_job(conn, "Globex", "Automation", "process", "2026-09-17")
     add_email(conn, "p1", "2026-10-05", "rejection", job_ids=[in_process])
     card = card_for(conn, f"job:{in_process}")
-    check(card.action == "add_note", "rejection of a job in process -> note only")
+    db.update_status(conn, in_process, "process")  # as the dashboard would - sets was_process
+    check(card.action == "close", "rejection of a job in process -> close it")
     gmail_suggestions.apply_card(conn, card)
-    check(status_of(conn, in_process) == "process", "...and it stays in process")
+    check(status_of(conn, in_process) == "closed", "...it moves to closed")
+    check(db.reopen_status(conn, in_process) == "process", "...and Reopen would return it to Processes")
+    check(db.reopen_status(conn, applied) == "applied", "a closed application that never had a process reopens as applied")
 
     print("Moving forward:")
     fresh = add_job(conn, "Initech", "Full-Stack", "new", "2026-10-29")
@@ -121,13 +124,15 @@ def main() -> None:
     add_email(conn, "x3", "2026-09-28", "rejection", match="not_in_db", company="Wayne", role="Junior Data Scientist | Remote")
     outside = [c for c in gmail_suggestions.build_cards(conn) if any(e["email_id"] == "x1" for e in c.emails)][0]
     check(len(outside.emails) == 3, "role-less and longer-role emails from one company join one card")
-    check(outside.action == "add_job" and outside.new_status == "process",
-          "home task then rejection -> added as a process (rejection kept as a note), not closed")
+    check(outside.action == "add_job" and outside.new_status == "closed" and outside.via_process,
+          "home task then rejection -> added as a closed process (rejection kept as a note)")
     count = db.get_applied_count(conn)
     gmail_suggestions.apply_card(conn, outside)
     row = conn.execute("SELECT status, site, notes, title FROM jobs WHERE company = 'Wayne'").fetchone()
-    check(row[0] == "process" and row[1] == "gmail" and db.get_applied_count(conn) == count + 1,
-          "creates the job in process, site=gmail, counted once")
+    check(row[0] == "closed" and row[1] == "gmail" and db.get_applied_count(conn) == count + 1,
+          "creates the job closed, site=gmail, counted once")
+    wayne = conn.execute("SELECT id FROM jobs WHERE company = 'Wayne'").fetchone()[0]
+    check(db.reopen_status(conn, wayne) == "process", "...remembered as a process (Reopen -> Processes)")
     check("Home assignment" in row[2] and "Rejected" in row[2], "its history is in the notes")
     check(row[3] == "Junior Data Scientist | Remote", "the most specific role becomes the title")
     check(not any(any(e["email_id"] == "x1" for e in c.emails) for c in gmail_suggestions.build_cards(conn)),
@@ -152,6 +157,40 @@ def main() -> None:
     add_email(conn, "d1", "2026-10-27", "rejection", match="ambiguous", job_ids=[dup_a, dup_b])
     card = card_for(conn, f"job:{dup_a}")
     check(card.action == "close" and not card.guessed_between, "'ambiguous' between duplicate scrapes is a plain match, not a guess")
+
+    print("No news for a month:")
+    from datetime import datetime, timedelta
+    ago = lambda d: (datetime.now() - timedelta(days=d)).strftime("%Y-%m-%d %H:%M:%S")
+    quiet = add_job(conn, "Quiet", "Backend", "applied", ago(45))
+    wrote = add_job(conn, "Wrote", "Backend", "applied", ago(45))
+    add_email(conn, "w1", ago(10)[:10], "other_update", job_ids=[wrote])
+    noted = add_job(conn, "Noted", "Data", "process", ago(45))
+    db.update_notes(conn, noted, f"[{ago(40)[:10]}] Interview\n[{ago(5)[:10]}] Called the recruiter")
+    stale_process = add_job(conn, "Stale", "ML", "process", ago(35))
+    conn.execute("UPDATE jobs SET was_process = '1' WHERE id = ?", (stale_process,))
+    recent = add_job(conn, "Recent", "QA", "applied", ago(3))
+    before = db.get_applied_count(conn)
+    db.close_stale_applications(conn)
+    check(status_of(conn, quiet) == "closed", "applied with no news for 45 days -> closed")
+    check("Auto-closed: no reply in 30 days" in conn.execute("SELECT notes FROM jobs WHERE id=?", (quiet,)).fetchone()[0],
+          "...with a dated note saying why")
+    check(status_of(conn, wrote) == "applied", "an email 10 days ago counts as news")
+    check(status_of(conn, noted) == "process", "a dated note 5 days ago counts as news")
+    check(status_of(conn, stale_process) == "closed" and db.reopen_status(conn, stale_process) == "process",
+          "a silent process is closed, and reopens as a process")
+    check(status_of(conn, recent) == "applied", "a recent application stays")
+    check(db.get_applied_count(conn) == before, "auto-closing doesn't touch the applied counter")
+    conn.execute("UPDATE jobs SET status_changed_at = ? WHERE id IN (?, ?)", (ago(100), quiet, stale_process))
+    conn.commit()
+    db.cleanup_old_rows(conn)
+    check(not db.job_exists(conn, quiet), "a closed application is still deleted after 90 days")
+    check(db.job_exists(conn, stale_process), "a closed process is kept (its notes)")
+    old_quiet = add_job(conn, "Silent", "Backend", "closed", ago(40))
+    db.update_notes(conn, old_quiet, "[2026-01-01] Auto-closed: no reply in 30 days")
+    newer = add_job(conn, "Silent", "Frontend", "applied", ago(20))
+    add_email(conn, "q2", ago(1)[:10], "rejection", match="ambiguous", job_ids=[old_quiet, newer])
+    check(any(c.key == f"job:{old_quiet}" for c in gmail_suggestions.build_cards(conn)),
+          "an ambiguous email can still target an auto-closed (never answered) application")
 
     print("Outreach:")
     add_email(conn, "o1", "2026-10-11", "recruiter_outreach", match="not_in_db", company="Pied Piper")

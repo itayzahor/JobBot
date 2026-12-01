@@ -298,7 +298,8 @@ def interview_prep(company: str, stage: str = "the next interview") -> str:
         past = conn.execute(
             """
             SELECT title, company, notes FROM jobs
-            WHERE status = 'process' AND notes IS NOT NULL AND notes != '' AND company NOT LIKE ?
+            WHERE (status = 'process' OR was_process IS NOT NULL) AND notes IS NOT NULL AND notes != ''
+            AND company NOT LIKE ?
             """,
             (f"%{company}%",),
         ).fetchall()

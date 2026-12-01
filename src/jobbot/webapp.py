@@ -147,8 +147,8 @@ def applied():
 
 @app.route("/processes")
 def processes():
-    # 'process' is the one status for an active or finished interview process - there's no
-    # separate terminal status; how it went is recorded via the notes field on the same row.
+    # 'process' = an interview process still going. A finished one moves to 'closed' and keeps
+    # its notes (db.py, was_process).
     conn = db.get_connection()
     jobs = _enrich(db.get_jobs(conn, ["process"]))
     conn.close()
@@ -201,7 +201,7 @@ def inbox_resolve(action):
 
 @app.route("/closed")
 def closed():
-    # 'closed' = rejected by the company before any interview (usually accepted from the Inbox)
+    # 'closed' = rejected (from the Inbox), or no news for db.STALE_DAYS; was_process marks ended processes
     conn = db.get_connection()
     jobs = _enrich(db.get_jobs(conn, ["closed"]))
     conn.close()
@@ -210,10 +210,11 @@ def closed():
 
 @app.route("/reopen/<job_id>", methods=["POST"])
 def reopen(job_id):
-    """Undo a close (e.g. a wrong guess on an ambiguous email) - back to 'applied'. The job was
-    already counted when it became applied, so the counter isn't touched."""
+    """Undo a close (a wrong guess on an ambiguous email, or the company wrote back after an
+    auto-close) - back to Processes if it ever was a process, else Applied. The job was already
+    counted when it became applied, so the counter isn't touched."""
     conn = db.get_connection()
-    db.update_status(conn, job_id, "applied")
+    db.update_status(conn, job_id, db.reopen_status(conn, job_id))
     conn.close()
     return _redirect_back(default="closed")
 

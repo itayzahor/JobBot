@@ -435,12 +435,25 @@ permanently `DELETE`s rows per `db._CLEANUP_RULES` - a per-status day threshold,
 number: `new`/`deleted`/`rejected` at 7 days, `applied` at 90 days (long enough that an open
 application doesn't vanish from view after a week, per explicit user request). `process` has no
 entry in `_CLEANUP_RULES` at all and is never auto-deleted - kept indefinitely so its `notes` stay
-available. Losing an `applied` row after 90 days never loses the *count* of it, since
+available; neither is a `closed` row with `was_process` set (a finished process), for the same
+reason. Losing an `applied` row after 90 days never loses the *count* of it, since
 `applied_count` (above) is independent of the row's existence.
 Accepted trade-off: deleting a `new`/`deleted`/`rejected` row also erases its dedup memory, so if
 that exact posting is still live and gets scraped again later, it could reappear as "new" -
 considered rare/minor enough to accept rather than keeping a permanent "expired-but-remembered"
 record.
+
+**Closing silent applications (user decision 2026-12-01).** `db.close_stale_applications()` runs
+at the end of every real `pipeline.run()`, after the Gmail agent: an `applied` or `process` job with
+no activity for `db.STALE_DAYS` (30) -> `closed`, with the note "[date] Auto-closed: no reply in 30
+days". Activity (`db.last_activity`) = the latest of the status change, any email about the job in
+`email_suggestions` (pending ones too) and any `[YYYY-MM-DD]` note line - the status date alone was
+misleading, since accepting the Gmail backfill re-dated old processes to Nov 7. The applied counter
+is untouched. `was_process` ('1' once a job has ever been in `process`, set by `update_status`)
+keeps a closed process recognizable: it is never auto-deleted, Reopen sends it back to Processes
+instead of Applied ("Reopen as process" on the Closed tab), and `interview_prep` still reads its
+notes. An Inbox email about a closed job still works: an interview/home task moves it to process,
+and an ambiguous match treats an auto-closed job (never answered) as open.
 
 ## Step 4 - Display
 - **Current phase:** local HTML on top of Flask - deliberately chosen first because it's easy to develop and debug against (just refresh the page) before adding the complexity of a bot.
@@ -708,13 +721,14 @@ files (code comments, prompt examples and tests use made-up companies).**
   |---|---|---|---|
   | confirmation | -> applied (+counter) | nothing | nothing |
   | interview invite / home assignment | -> applied, then process | -> process + note | append note |
-  | rejection | -> closed | -> closed | append dated note |
+  | rejection | -> closed | -> closed | -> closed + note |
   | recruiter outreach | shown in Inbox, no DB action | | |
   A card whose latest status email is a rejection shows its change badge in red, not green.
 - **Decisions:**
   1. Rejection of a not-yet-interviewed application -> **`closed`** status (own tab), so Applied
-     only shows applications still waiting on an answer. Rejection of a `process` row is a dated note
-     only. Applied counter untouched either way. `closed` is a live status again - the old
+     only shows applications still waiting on an answer. **Since 2026-12-01 a rejected `process` row
+     is closed too** (it used to stay in process with a note, and finished processes piled up on the
+     Processes tab); the rejection is still a dated note. Applied counter untouched either way. `closed` is a live status again - the old
      per-connection migration that folded `closed` into `process` was narrowed to `interviewing`
      only, or every close would have been silently undone.
   2. Emails about a job not in the DB (applied on a company site / referral) -> **"Add to JobBot"**

@@ -7,7 +7,8 @@ proposes something stale (e.g. you already moved the job by hand).
 One card per job (user decision 2026-11-06): all of a job's pending emails are grouped, and the
 card proposes a single change based on the latest email that implies a status. Rules, per the
 action table in CLAUDE.md ("Planned next: Gmail agent"):
-- rejection -> close the application; if it's already in an interview process, just a note
+- rejection -> close the application, also one in an interview process (user, 2026-12-01 - it used
+  to stay in process with a note, and finished processes piled up); the email is kept as a note
 - interview invite / home assignment -> move to process
 - confirmation -> mark applied (only if the job isn't already applied or further)
 - other_update -> a note only
@@ -40,6 +41,7 @@ class Card:
     job: dict | None = None  # None for an application not in the DB, or outreach
     action: str = "none"  # mark_applied | to_process | close | add_note | add_job | none
     new_status: str = ""  # for add_job: the status the created job starts in
+    via_process: bool = False  # for add_job: it had an interview/home task, then was closed
     notes: list[str] = field(default_factory=list)
     guessed_between: list[dict] = field(default_factory=list)  # ambiguous: every candidate
 
@@ -105,6 +107,8 @@ def apply_card(conn, card: Card) -> None:
     if target:
         if status not in _LATER_THAN_APPLIED:
             db.mark_applied(conn, job_id)  # count it - applied outside the dashboard
+        if card.via_process:
+            db.update_status(conn, job_id, "process")  # sets was_process: Reopen returns it there
         if target != "applied":
             db.update_status(conn, job_id, target)
     if card.notes and job_id:
@@ -125,17 +129,18 @@ def _decide(card: Card) -> None:
         return
     if card.job is None:  # applied outside JobBot
         card.action = "add_job"
-        # An interview or home task means it became a process - a rejection after that ends the
-        # process (kept as a note), it doesn't close an untouched application
-        if any(e["type"] in ("interview_invite", "home_assignment") for e in card.emails):
-            card.new_status = "process"
+        # An interview or home task means it became a process; a rejection closes it either way,
+        # but a closed process is remembered as one (kept notes, Reopen -> Processes)
+        had_process = any(e["type"] in ("interview_invite", "home_assignment") for e in card.emails)
+        if decisive == "rejection":
+            card.new_status, card.via_process = "closed", had_process
         else:
-            card.new_status = "closed" if decisive == "rejection" else "applied"
+            card.new_status = "process" if had_process else "applied"
         return
 
     status = card.job["status"]
     if decisive == "rejection":
-        card.action = "add_note" if status == "process" else ("none" if status == "closed" else "close")
+        card.action = "none" if status == "closed" else "close"
     elif decisive in ("interview_invite", "home_assignment"):
         card.action = "add_note" if status == "process" else "to_process"
     elif decisive == "confirmation":
@@ -189,14 +194,16 @@ def _outside_card_key(email: dict, groups: dict) -> str:
 
 def _oldest_open_application(candidates: list[dict]) -> dict:
     """The application made first, skipping ones already closed - a second rejection from the
-    same company is about the next application, not the one already closed."""
-    open_ones = [j for j in candidates if j["status"] != "closed"] or candidates
+    same company is about the next application, not the one already closed. A job closed only for
+    silence (db.AUTO_CLOSED) still counts as open: the company never actually answered it."""
+    open_ones = [j for j in candidates
+                 if j["status"] != "closed" or f"{db.AUTO_CLOSED}:" in (j["notes"] or "")] or candidates
     return min(open_ones, key=lambda j: j["last_changed"] or "")
 
 
 def _jobs_by_id(conn) -> dict[str, dict]:
     rows = conn.execute(
-        "SELECT id, title, company, status, url, COALESCE(status_changed_at, first_seen) AS last_changed FROM jobs"
+        "SELECT id, title, company, status, url, notes, COALESCE(status_changed_at, first_seen) AS last_changed FROM jobs"
     ).fetchall()
     return {r["id"]: dict(r) for r in rows}
 

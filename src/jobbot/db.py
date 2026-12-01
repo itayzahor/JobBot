@@ -1,9 +1,11 @@
 """Step 3: SQLite storage with dedup by normalized job_url hash."""
 
 import hashlib
+import json
+import re
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from jobbot import config
 from jobbot.paths import DB_PATH
@@ -36,8 +38,10 @@ CREATE TABLE IF NOT EXISTS jobs (
 # Lifecycle: 'new' -> 'deleted' (user rejects it) or 'applied' (user applies) or it's screened out
 # before ever reaching the user ('rejected'); 'applied' -> 'process' once an interview process
 # actually starts, or 'applied' -> 'closed' when the company rejects the application before any
-# interview (set from the Gmail Inbox). A *process* that fails stays 'process' and is recorded in
-# the `notes` field instead, per explicit user request to track "how did it go" as text.
+# interview (set from the Gmail Inbox). A *process* that fails also moves to 'closed' (user
+# decision 2026-12-01 - finished processes were piling up on Processes); how it went stays in
+# `notes`, and `was_process` remembers it was one, so retention keeps its notes and Reopen returns
+# it to Processes. 'applied'/'process' with no news for STALE_DAYS are auto-closed too.
 # One row per application email the Gmail agent processed (unrelated mail is never stored). The
 # Inbox groups these into one card per job and derives the proposed action at display time from
 # the job's *current* status (gmail_suggestions.py), so nothing here goes stale if the user changes
@@ -101,9 +105,11 @@ def get_connection() -> sqlite3.Connection:
     conn.execute(_META_SCHEMA)
     existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
     # similar_to: id of an older job this one looks like (see dedup.py) - shown as a note on New
-    for column in ("reason", "site", "date_posted", "status_changed_at", "notes", "similar_to"):
+    # was_process: '1' once the job has ever been in 'process' - kept after it's closed
+    for column in ("reason", "site", "date_posted", "status_changed_at", "notes", "similar_to", "was_process"):
         if column not in existing_columns:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+    conn.execute("UPDATE jobs SET was_process = '1' WHERE status = 'process' AND was_process IS NULL")
     # One-off, idempotent migration: the old 'interviewing' status collapsed into 'process'. It
     # used to fold 'closed' in too, but 'closed' is a live status again (an application rejected
     # before any interview - set by the Gmail Inbox), so it must not be rewritten here.
@@ -202,7 +208,54 @@ def update_status(conn: sqlite3.Connection, job_id: str, status: str) -> None:
         "UPDATE jobs SET status = ?, status_changed_at = datetime('now') WHERE id = ?",
         (status, job_id),
     )
+    if status == "process":
+        conn.execute("UPDATE jobs SET was_process = '1' WHERE id = ?", (job_id,))
     conn.commit()
+
+
+def reopen_status(conn: sqlite3.Connection, job_id: str) -> str:
+    """Where a closed job goes back to: Processes if it ever was one, else Applied."""
+    row = conn.execute("SELECT was_process FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return "process" if row and row[0] else "applied"
+
+
+# Applications and processes with no news for this many days are closed (user, 2026-12-01).
+STALE_DAYS = 30
+# Prefix of the note an auto-closed job gets - also tells it apart from a real rejection
+AUTO_CLOSED = "Auto-closed"
+_NOTE_DATE = re.compile(r"^\[(\d{4}-\d{2}-\d{2})\]", re.MULTILINE)
+
+
+def last_activity(conn: sqlite3.Connection) -> dict[str, str]:
+    """Latest sign of life per applied/process job, as "YYYY-MM-DD": its last status change,
+    any email about it (pending ones too - the company did write), or a dated note line. The
+    status date alone is misleading: accepting the Gmail backfill re-dated old processes."""
+    latest = {}
+    for job_id, changed, notes in conn.execute(
+        "SELECT id, COALESCE(status_changed_at, first_seen), notes FROM jobs WHERE status IN ('applied', 'process')"
+    ):
+        latest[job_id] = max([changed[:10], *_NOTE_DATE.findall(notes or "")])
+    for received, job_ids in conn.execute("SELECT received, job_ids FROM email_suggestions"):
+        for job_id in json.loads(job_ids or "[]"):
+            if job_id in latest:
+                latest[job_id] = max(latest[job_id], received[:10])
+    return latest
+
+
+def close_stale_applications(conn: sqlite3.Connection, days: int = STALE_DAYS) -> int:
+    """Close every applied/process job with no activity (see last_activity) for `days` days,
+    with a dated note saying so. The applied counter isn't touched, and Reopen on the Closed tab
+    brings one back. Returns how many were closed."""
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    today = datetime.now().strftime("%Y-%m-%d")
+    stale = [job_id for job_id, last in last_activity(conn).items() if last < cutoff]
+    for job_id in stale:
+        notes = (conn.execute("SELECT notes FROM jobs WHERE id = ?", (job_id,)).fetchone()[0] or "").rstrip()
+        line = f"[{today}] {AUTO_CLOSED}: no reply in {days} days"
+        conn.execute("UPDATE jobs SET notes = ? WHERE id = ?", ("\n".join(filter(None, [notes, line])), job_id))
+        update_status(conn, job_id, "closed")
+    conn.commit()
+    return len(stale)
 
 
 # `reason` of a job the user added by hand (the dashboard's Add job form) - never auto-expired.
@@ -329,11 +382,13 @@ def cleanup_old_rows(conn: sqlite3.Connection) -> int:
         # applied's rule is left alone since it's irrelevant to this and far off (90d) anyway.
         if config.COLLECTING_GROUND_TRUTH and status in ("new", "deleted", "rejected"):
             continue
+        # A closed job that was a process keeps its interview notes forever, like 'process' does
         cursor = conn.execute(
             """
             DELETE FROM jobs
             WHERE status = ?
             AND COALESCE(status_changed_at, first_seen) < datetime('now', ?)
+            AND NOT (status = 'closed' AND was_process IS NOT NULL)
             """,
             (status, f"-{days} days"),
         )

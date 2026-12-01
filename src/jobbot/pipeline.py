@@ -97,6 +97,13 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
     except Exception as e:
         print(f"Gmail agent failed: {type(e).__name__}: {e}")
 
+    # After the Gmail agent, so an email that arrived this run counts as news
+    conn = db.get_connection()
+    closed = db.close_stale_applications(conn)
+    conn.close()
+    if closed:
+        print(f"{closed} applications/processes closed (no news in {db.STALE_DAYS} days)")
+
 
 def _dedup_job(row) -> dedup.Job:
     return dedup.Job(row["id"], row["title"] or "", row["company"] or "", row["description"] or "",

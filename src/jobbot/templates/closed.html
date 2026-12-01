@@ -277,7 +277,7 @@
         <div class="actions">
             <form method="post" action="{{ url_for('reopen', job_id=job.id) }}">
                 <input type="hidden" name="next" value="closed">
-                <button class="restore" type="submit">Reopen</button>
+                <button class="restore" type="submit">Reopen{% if job.was_process %} as process{% endif %}</button>
             </form>
         </div>
     </div>
