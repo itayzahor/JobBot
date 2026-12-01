@@ -168,6 +168,10 @@
         {% if record.job.location %}<span>{{ record.job.location }}</span> · {% endif %}
         {% if record.job.url %}<a href="{{ record.job.url }}" target="_blank" rel="noopener">Open posting ↗</a>{% endif %}
       </div>
+      {% if similar %}
+      <div style="margin:0.5rem 0;padding:0.45rem 0.75rem;border-radius:8px;font-size:0.85rem;font-weight:600;background:#fff7ed;color:#c2410c;border:1px solid rgba(194,65,12,0.2)">
+        ⚠ {{ similar.text }}: <a style="color:inherit" href="{{ similar.url }}" target="_blank" rel="noopener">{{ similar.title }} — {{ similar.company }} ↗</a></div>
+      {% endif %}
       <details><summary>Job description</summary><div class="desc">{{ record.job.description|format_description }}</div></details>
     </div>
     <details class="panel section" id="ai-panel">

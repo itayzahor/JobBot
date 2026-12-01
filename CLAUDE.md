@@ -81,6 +81,31 @@ handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
   platform actually browsed day to day) and their
   `search_terms` are unioned.
 
+## Step 1.5 - Content dedup across runs (`src/jobbot/dedup.py`, built 2026-12-01)
+The URL check and `_dedup_cross_site` (one run only) missed the same job under another URL: the
+other site scraped a day later, an employer posting twice, a repost. The user applied to several jobs
+twice, finding out only on the company's site after tailoring a resume. No ID solves it: LinkedIn's
+ID is per posting and its guest pages don't say "Reposted" (checked); the employer's requisition
+number is in only ~6% of postings, so it only breaks ties (same number = same job, different
+numbers = different jobs).
+- `pipeline._process_row` compares each new job with **every** DB row, before Gemini. Match =
+  same company (loose: case, suffixes like Ltd/.fm/Labs, containment, "X, acquired by Y"), exact
+  normalized title (fuzzy titles only ever matched "Software Engineer" with "Sr. Software
+  Engineer"), word-level description similarity >= 0.85 (>= 0.6 across LinkedIn/Indeed - one job's
+  two copies scored 0.71). ~2 ms per job; a copy saves a Gemini call.
+- **Earlier copy first seen <= 3 days ago -> hidden**: stored `rejected`, reason "Copy of: ...".
+  3 days is the user's choice (LinkedIn/Indeed lag: median 0.7d, max 2.7d in the history).
+  Same-day same-title postings in different locations count as one job (user decision).
+- **Older -> never hidden** (big companies reuse one text for each month's new opening): if the
+  user acted on the earlier job (applied/process/closed/deleted), the row gets `similar_to` and New
+  plus the job's Resume page show "⚠ You applied to a similar job on Oct 22 ↗".
+- **difflib gotcha**: `SequenceMatcher` on long character strings with default autojunk is
+  asymmetric - one real pair scored 0.99 one way, 0.008 the other. Compare word lists with
+  `autojunk=False` (also fixed in `scraper.is_same_posting`).
+- `qa/dedup_dry_run.py` replays the whole DB through `dedup.check()` read-only and writes
+  `qa/data/dedup_dry_run.txt` (gitignored - names companies); counts in CLAUDE.local.md. Re-run it
+  after changing any threshold.
+
 ## Step 2 - Filtering
 `jobbot.filters.filter_job(title, description, location=None) -> (min_years, decision, reason)`.
 Every path returns a `reason` string, stored and shown on the dashboard so the user can spot-check
@@ -475,8 +500,11 @@ record.
   the request returns immediately rather than blocking on the several minutes a full scrape takes;
   a module-level `_scraping_in_progress` flag stops a double-click (or an overlapping scheduled
   run) from starting two concurrent scrapes against the same DB, and the page shows a disabled
-  "Scraping…" button plus auto-refreshes every 10s while one is running (plain `<meta refresh>`,
-  no JS needed). `app.run(..., use_reloader=False)`: the debug reloader spawns a second process,
+  "Scraping…" button while one is running. The page never reloads itself: it used to
+  (`<meta refresh>` every 10s), which closed any open description and jumped the list mid-read.
+  Now a small script polls `GET /scrape_status?since=<page load time>` (every 10s while scraping,
+  60s otherwise - so it also notices scheduled scrapes) and shows a "N new jobs found · Show them"
+  toast; the page reloads only on that click. The button and "Last scraped" update in place. `app.run(..., use_reloader=False)`: the debug reloader spawns a second process,
   which would double-fire that background thread.
 - Telegram was considered (inline Applied/Delete buttons pushed to chat) and explicitly dropped:
   since the computer needs to be on regardless for any of this to run, a pull-based dashboard the
@@ -997,14 +1025,6 @@ inside `site/itayzahor/`, never from the JobBot root.
     from the file timestamps in the course submission zip (the repo was only uploaded 2023-09). The
     source headers had the user's ID number; removed from the whole history (and the submission zip
     dropped) on 2026-11-29, force-pushed with the user's OK.
-
-## To do
-- **Duplicate detection doesn't work well** (user report, 2026-11-14): the same job still shows up
-  more than once on the dashboard. Not investigated yet. Places to look: the URL-hash dedup in
-  `pipeline.py`, and `scraper._dedup_cross_site`, which needs the same (company, title) plus a
-  0.97 description match, so it misses reposts with a slightly different title or description and
-  copies of a job scraped in different runs. That function only compares jobs within one scrape,
-  never against rows already in the DB. Start by collecting real duplicate pairs from the DB.
 
 ## Rejected: Secret Hunter (secrethunter.io)
 Investigated as an extra source; not pursued. Its `/jobs/search` endpoint has no public API - the

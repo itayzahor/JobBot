@@ -8,7 +8,7 @@ import re
 import threading
 from datetime import date, datetime, timezone
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, jsonify, redirect, render_template, request, url_for
 from markupsafe import Markup, escape
 
 from jobbot import config, db, gmail_suggestions, pipeline, scrape_state
@@ -101,6 +101,8 @@ def _redirect_back(default: str = "dashboard"):
 def dashboard():
     conn = db.get_connection()
     jobs = _enrich(db.get_new_jobs(conn))
+    for job in jobs:  # "You applied to a similar job on ..." - see dedup.py
+        job["similar"] = db.get_similar_note(conn, job.get("similar_to"))
     conn.close()
     last_scraped = _format_time_ago(scrape_state.get_last_scrape_time())
     return render_template(
@@ -108,6 +110,8 @@ def dashboard():
         jobs=jobs,
         last_scraped=last_scraped,
         scraping=_scraping_in_progress,
+        # When this page was built, in first_seen's format - /scrape_status counts jobs added after it
+        loaded_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         default_max_age_days=config.MAX_JOB_AGE_DAYS,
         added=request.args.get("added"),
         moved=request.args.get("moved"),  # title of a job just marked applied from its resume page
@@ -214,6 +218,21 @@ def scrape_now():
         _scraping_in_progress = True
         threading.Thread(target=_run_scrape_in_background, daemon=True).start()
     return redirect(url_for("dashboard"))
+
+
+@app.route("/scrape_status")
+def scrape_status():
+    """Polled by the New page instead of reloading itself: whether a Scrape Now run is still going,
+    and how many jobs reached New since the page was loaded (`since`, UTC, first_seen's format) -
+    so the page can offer "N new jobs · Show them" without closing what the user has open."""
+    since = request.args.get("since", "")
+    conn = db.get_connection()
+    new_since = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE status = 'new' AND first_seen > ?", (since,)
+    ).fetchone()[0]
+    conn.close()
+    return jsonify(scraping=_scraping_in_progress, new_since=new_since,
+                   last_scraped=_format_time_ago(scrape_state.get_last_scrape_time()))
 
 
 @app.route("/clear_old", methods=["POST"])

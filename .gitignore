@@ -24,3 +24,4 @@ qa/data/gmail_*.json
 
 # Private project notes for Claude (counts, real companies, eval history) - repo is public.
 CLAUDE.local.md
+qa/data/dedup_dry_run.txt

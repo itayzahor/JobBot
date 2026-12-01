@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, render_template, request, send_file
 
-from jobbot import paths
+from jobbot import db, paths
 from jobbot.resume import content, job_resumes, render
 
 bp = Blueprint("resume", __name__)
@@ -221,9 +221,14 @@ def job_page(job_id):
     draft = job_resumes.load_draft(job_id)
     # Not saved yet but the agent drafted one: open with the draft in the editor (unsaved).
     selection = draft["selection"] if draft and not record["created_at"] else record["selection"]
+    # Warn here too: the user once found out they'd already applied only after making the resume.
+    conn = db.get_connection()
+    row = conn.execute("SELECT similar_to FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    similar = db.get_similar_note(conn, row[0] if row else None)
+    conn.close()
     return render_template("resume_editor.html", mode="job", blocks=content.load_blocks(),
                            selection=selection, main=content.load_main(), record=record,
-                           draft=draft, has_pdf=job_resumes.pdf_path(job_id).exists())
+                           draft=draft, has_pdf=job_resumes.pdf_path(job_id).exists(), similar=similar)
 
 
 @bp.route("/resume/job/<job_id>/draft", methods=["POST"])

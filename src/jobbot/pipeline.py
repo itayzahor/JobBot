@@ -11,9 +11,9 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from jobbot import config, db, scrape_state
+from jobbot import config, db, dedup, scrape_state
 from jobbot.filters import filter_job
-from jobbot.scraper import dedup_key, is_same_posting, scrape_all
+from jobbot.scraper import scrape_all
 
 
 def _text(value) -> str:
@@ -47,22 +47,19 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
     df = scrape_all(hours_old_override=hours_old_override)
     conn = db.get_connection()
 
-    # scraper._dedup_cross_site only fuzzy-matches descriptions within this run's own DataFrame,
-    # so it can't catch a duplicate whose sibling site was scraped in an earlier run (e.g. a job
-    # LinkedIn indexed a day before Indeed did). Build a lookup of recent DB rows by (company,
-    # title) once up front so each new row can be fuzzy-checked against them too, below.
-    recent_candidates: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for candidate in db.get_recent_for_dedup(conn, hours=24):
-        key = ((candidate["company"] or "").lower(), dedup_key(candidate["title"] or ""))
-        recent_candidates.setdefault(key, []).append((candidate["id"], candidate["description"] or ""))
+    # scraper._dedup_cross_site only compares jobs within this run, and the URL check can't see the
+    # same job under another URL (the other site, a double posting, a repost). So every new job is
+    # also compared by content with every job already in the DB (dedup.py) - before Gemini, so a
+    # copy costs no call. Jobs inserted during this run join the list as they go.
+    earlier = [_dedup_job(r) for r in db.get_dedup_candidates(conn)]
 
-    counts = {"inserted": 0, "rejected": 0, "dupe": 0, "error": 0}
+    counts = {"inserted": 0, "rejected": 0, "dupe": 0, "copy": 0, "error": 0}
     for _, row in df.iterrows():
         # One malformed row must never sink the whole run: a crash here skips the
         # set_last_scrape_time() below, so every later run silently retries (and re-crashes on)
         # an ever-widening window - exactly what happened with the missing-company bug.
         try:
-            counts[_process_row(conn, row, recent_candidates)] += 1
+            counts[_process_row(conn, row, earlier)] += 1
         except Exception as e:
             counts["error"] += 1
             print(f"  skipped {row.get('job_url')}: {type(e).__name__}: {e}")
@@ -84,6 +81,7 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
         f"Pipeline done: {counts['inserted']} new jobs inserted, "
         f"{counts['rejected']} skipped (too much experience required), "
         f"{counts['dupe']} skipped (already in DB), "
+        f"{counts['copy']} hidden (copy of a job from the last {dedup.COPY_WINDOW_DAYS} days), "
         f"{counts['error']} skipped (error), "
         f"{expired} new jobs expired (older than {config.MAX_JOB_AGE_DAYS}d), "
         f"{cleaned_up} stale rows cleaned up (new/deleted/rejected @7d, applied/closed @90d)"
@@ -100,9 +98,15 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
         print(f"Gmail agent failed: {type(e).__name__}: {e}")
 
 
-def _process_row(conn, row, recent_candidates: dict[tuple[str, str], list[tuple[str, str]]]) -> str:
+def _dedup_job(row) -> dedup.Job:
+    return dedup.Job(row["id"], row["title"] or "", row["company"] or "", row["description"] or "",
+                     datetime.strptime(row["first_seen"], "%Y-%m-%d %H:%M:%S"), row["status"],
+                     row["site"] or "", row["location"] or "")
+
+
+def _process_row(conn, row, earlier: list[dedup.Job]) -> str:
     """Dedup, classify and store one scraped row. Returns which counter it lands in:
-    "inserted", "rejected" or "dupe"."""
+    "inserted", "rejected", "dupe" or "copy"."""
     url = row.get("job_url")
 
     # Check dedup BEFORE classifying, not just before inserting - otherwise a job already
@@ -116,14 +120,24 @@ def _process_row(conn, row, recent_candidates: dict[tuple[str, str], list[tuple[
     location = _text(row.get("location"))
     company = _text(row.get("company"))
 
-    # Cross-run cross-site dedup: same posting, different site, scraped in a different run
-    # (and so under a different job_url than the check above catches).
-    candidate_key = (company.lower(), dedup_key(title))
-    if any(
-        is_same_posting(description, candidate_description)
-        for _, candidate_description in recent_candidates.get(candidate_key, [])
-    ):
-        return "dupe"
+    # Same job under another URL? A copy from the last few days is stored hidden (status
+    # 'rejected', so its URL is remembered) without a Gemini call; an older look-alike of a job
+    # the user acted on is classified as usual but carries a note (similar_to) on New.
+    # first_seen is UTC, like SQLite's datetime('now') that fills the column.
+    me = dedup.Job(db.hash_url(url), title, company, description,
+                   datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0), "", _text(row.get("site")), location)
+    verdict = dedup.check(me, earlier)
+    if verdict and verdict.action == "hide":
+        m = verdict.match
+        copy = {"title": title, "company": company or None, "location": location or None, "url": url,
+                "description": description, "site": row.get("site"),
+                "reason": f"Copy of: {m.title} @ {m.company} ({m.status}, first seen {m.first_seen:%Y-%m-%d})"}
+        if not db.insert_job(conn, copy, status="rejected"):
+            return "dupe"
+        me.status = "rejected"
+        earlier.append(me)
+        return "copy"
+
     # verbose=False (default): skips Gemini's reason text, the one part of the call with
     # real added latency/output-token cost - reason is qa/ tooling only, not shown in
     # production, so `reason` is intentionally left out of the job dict below (stored NULL).
@@ -146,6 +160,7 @@ def _process_row(conn, row, recent_candidates: dict[tuple[str, str], list[tuple[
         "decision": decision,
         "site": row.get("site"),
         "date_posted": date_posted,
+        "similar_to": verdict.match.id if verdict else None,
     }
     # Insert regardless of decision so dedup covers rejected jobs too - otherwise the same
     # still-posted "no" job gets re-classified (and re-billed against Gemini) every run.
@@ -154,4 +169,6 @@ def _process_row(conn, row, recent_candidates: dict[tuple[str, str], list[tuple[
     status = "rejected" if decision == "no" else "new"
     if not db.insert_job(conn, job, status=status):
         return "dupe"
+    me.status = status
+    earlier.append(me)
     return "rejected" if decision == "no" else "inserted"

@@ -80,14 +80,15 @@ def dedup_key(text) -> str:
 def is_same_posting(description_a: str, description_b: str) -> bool:
     """Fuzzy-match two descriptions for the same underlying posting (see _dedup_cross_site).
 
-    Exposed (not just used internally) so pipeline.py can run the same check against jobs already
-    in the DB from an earlier run - _dedup_cross_site only compares rows scraped together in one
-    run, so it can't catch a duplicate whose sibling site was scraped a day earlier or later.
+    Within one run only - copies across runs are caught by pipeline.py through dedup.py.
     """
-    key_a, key_b = dedup_key(description_a), dedup_key(description_b)
-    if abs(len(key_a) - len(key_b)) > 50:  # cheap skip before the real comparison
+    # Words, not characters, with autojunk off: on long character strings difflib's autojunk
+    # treats common letters as junk, and one real pair scored 0.99 one way round, 0.008 the other.
+    words_a, words_b = dedup_key(description_a).split(), dedup_key(description_b).split()
+    sm = SequenceMatcher(None, words_a, words_b, autojunk=False)
+    if sm.real_quick_ratio() < _SIMILARITY_THRESHOLD or sm.quick_ratio() < _SIMILARITY_THRESHOLD:
         return False
-    return SequenceMatcher(None, key_a, key_b).ratio() >= _SIMILARITY_THRESHOLD
+    return sm.ratio() >= _SIMILARITY_THRESHOLD
 
 
 # Indeed's date filter works in day-level buckets, not hours - anything under 24h reliably

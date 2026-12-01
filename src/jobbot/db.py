@@ -3,6 +3,7 @@
 import hashlib
 import sqlite3
 import sys
+from datetime import datetime
 
 from jobbot import config
 from jobbot.paths import DB_PATH
@@ -99,7 +100,8 @@ def get_connection() -> sqlite3.Connection:
     conn.execute(SCHEMA)
     conn.execute(_META_SCHEMA)
     existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
-    for column in ("reason", "site", "date_posted", "status_changed_at", "notes"):
+    # similar_to: id of an older job this one looks like (see dedup.py) - shown as a note on New
+    for column in ("reason", "site", "date_posted", "status_changed_at", "notes", "similar_to"):
         if column not in existing_columns:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
     # One-off, idempotent migration: the old 'interviewing' status collapsed into 'process'. It
@@ -128,8 +130,8 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
     try:
         conn.execute(
             """
-            INSERT INTO jobs (id, title, company, location, url, description, min_years, decision, reason, site, date_posted, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO jobs (id, title, company, location, url, description, min_years, decision, reason, site, date_posted, status, similar_to)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -144,6 +146,7 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
                 job.get("site"),
                 job.get("date_posted"),
                 status,
+                job.get("similar_to"),
             ),
         )
     except sqlite3.IntegrityError:
@@ -155,17 +158,43 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
     return True
 
 
-def get_recent_for_dedup(conn: sqlite3.Connection, hours: int = 24) -> list[sqlite3.Row]:
-    """Rows first seen within the last `hours` hours - candidates for pipeline.py's cross-run
-    fuzzy dedup, which catches a duplicate whose sibling site was scraped in an earlier run (see
-    scraper.is_same_posting). Bounded to a short lookback since the sibling copy you'd actually
-    hit is almost certainly recent - not worth fuzzy-comparing against a whole week of history.
-    """
+def get_dedup_candidates(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every job row, for pipeline.py's content dedup (dedup.py) - a newly scraped job is compared
+    with all of them. Retention keeps the table to a couple of thousand rows, and the company check
+    rejects almost every pair before any text is compared (~2 ms per new job)."""
     conn.row_factory = sqlite3.Row
     return conn.execute(
-        "SELECT id, company, title, description FROM jobs WHERE first_seen >= datetime('now', ?)",
-        (f"-{hours} hours",),
+        "SELECT id, title, company, description, first_seen, status, site, location FROM jobs"
     ).fetchall()
+
+
+# How a similar-job note words each status of the older job.
+_SIMILAR_VERB = {"applied": "You applied to", "process": "You're in process with", "closed": "You applied to",
+                 "deleted": "You deleted"}
+
+
+def get_similar_note(conn: sqlite3.Connection, job_id: str | None) -> dict | None:
+    """The note for a job whose `similar_to` points at an older job the user acted on:
+    {text, url, title, company}. None when there's no link, or the older row is gone (retention)
+    or no longer acted on (e.g. restored to New)."""
+    if not job_id:
+        return None
+    row = conn.execute(
+        "SELECT title, company, url, status, COALESCE(status_changed_at, first_seen) FROM jobs WHERE id = ?",
+        (job_id,),
+    ).fetchone()
+    if row is None or row[3] not in _SIMILAR_VERB:
+        return None
+    title, company, url, status, when = row
+    when = _short_date(when)
+    closed = " (closed)" if status == "closed" else ""
+    return {"text": f"{_SIMILAR_VERB[status]} a similar job on {when}{closed}", "url": url,
+            "title": title, "company": company}
+
+
+def _short_date(sqlite_datetime: str) -> str:
+    d = datetime.strptime(sqlite_datetime[:10], "%Y-%m-%d")
+    return f"{d:%b} {d.day}"
 
 
 def update_status(conn: sqlite3.Connection, job_id: str, status: str) -> None:
