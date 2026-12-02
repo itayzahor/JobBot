@@ -14,6 +14,9 @@ action table in CLAUDE.md ("Planned next: Gmail agent"):
 - other_update -> a note only
 Ambiguous emails (several of the user's applications fit) act on the oldest application - the one
 applied to first - and the note records that it was a guess (decision 4 in CLAUDE.md).
+A guess can turn out wrong: an interview or home task arrives for a job a guessed rejection closed.
+That job moves to process as usual, and the rejection moves to the guess's other candidate - when
+exactly one other is still open; with several, a note says the rejection is unaccounted for.
 """
 
 import json
@@ -44,6 +47,10 @@ class Card:
     via_process: bool = False  # for add_job: it had an interview/home task, then was closed
     notes: list[str] = field(default_factory=list)
     guessed_between: list[dict] = field(default_factory=list)  # ambiguous: every candidate
+    # A wrong guess undone: this job was closed by a guessed rejection and now has an interview.
+    # reassign_to = the other candidate the rejection really belongs to (closed on Accept).
+    reassign_to: dict | None = None
+    reassign_notes: list[str] = field(default_factory=list)
 
     @property
     def latest(self) -> dict:
@@ -83,6 +90,8 @@ def build_cards(conn) -> list[Card]:
     cards = list(groups.values())
     for card in cards:
         _decide(card)
+        if card.action == "to_process" and card.job and card.job["status"] == "closed":
+            _undo_wrong_guess(conn, card, jobs)
     return sorted(cards, key=lambda c: c.latest["received"], reverse=True)
 
 
@@ -113,6 +122,10 @@ def apply_card(conn, card: Card) -> None:
             db.update_status(conn, job_id, target)
     if card.notes and job_id:
         _append_notes(conn, job_id, card.notes)
+    if card.reassign_to:
+        # Only applied/process/closed jobs qualify (_is_open), so the counter already has it
+        db.update_status(conn, card.reassign_to["id"], "closed")
+        _append_notes(conn, card.reassign_to["id"], card.reassign_notes)
     db.resolve_suggestions(conn, [e["email_id"] for e in card.emails], "accepted")
 
 
@@ -152,6 +165,43 @@ def _decide(card: Card) -> None:
         card.notes.append(f"[{card.latest['received'][:10]}] Matched by guess (oldest application) - the email could be about any of: {names}")
     if card.action == "none" and card.notes:
         card.action = "add_note"
+
+
+def _undo_wrong_guess(conn, card: Card, jobs: dict) -> None:
+    """The card moves a closed job to process. If a guessed rejection is what closed it, the guess
+    was wrong: the rejection belongs to one of the guess's other candidates. Fill in reassign_to
+    when exactly one of them is still open; otherwise just note it on this job."""
+    job = card.job
+    notes = job["notes"] or ""
+    for row in conn.execute(
+        "SELECT received, evidence, job_ids FROM email_suggestions "
+        "WHERE status = 'accepted' AND type = 'rejection' AND match = 'ambiguous' ORDER BY received DESC"
+    ):
+        day = row["received"][:10]
+        ids = json.loads(row["job_ids"])
+        # The guess note marks which candidate the guess picked - the email row doesn't store it
+        if job["id"] in ids and f"[{day}] Matched by guess" in notes:
+            break
+    else:
+        return
+    others = [jobs[i] for i in ids if i != job["id"] and i in jobs and _is_open(jobs[i])]
+    today = card.latest["received"][:10]
+    if len(others) == 1:
+        card.reassign_to = others[0]
+        card.notes.append(f"[{today}] The rejection of {day} was a wrong guess - moved to {others[0]['title']}")
+        card.reassign_notes = [
+            f"[{day}] Rejected: {row['evidence']}".strip(),
+            f"[{today}] Rejection moved here from {job['title']} - an interview for that one showed the guess was wrong",
+        ]
+    else:
+        names = ", ".join(j["title"] for j in others) or "none still open"
+        card.notes.append(f"[{today}] The rejection of {day} was a wrong guess - it was about one of: {names}")
+
+
+def _is_open(job: dict) -> bool:
+    """Still waiting on an answer: applied or in process, or closed only for silence."""
+    return job["status"] in ("applied", "process") or (
+        job["status"] == "closed" and f"{db.AUTO_CLOSED}:" in (job["notes"] or ""))
 
 
 def _card_key(email: dict, jobs: dict) -> tuple[str, dict | None, list[dict]]:

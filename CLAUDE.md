@@ -759,8 +759,13 @@ files (code comments, prompt examples and tests use made-up companies).**
      first - companies tend to answer in order. The model only reports `ambiguous` + candidates;
      Python picks the oldest (same split as `fit` in the job filter), skipping ones already closed.
      The note records that it was a guess, but only when the card changes a status. "Ambiguous"
-     between duplicate scrapes of one posting is treated as a plain match. Not built yet: auto-swap
-     when an interview arrives for a job closed by guess - use Reopen on the Closed tab.
+     between duplicate scrapes of one posting is treated as a plain match. **A wrong guess is
+     undone (2026-12-02):** when an interview/home task arrives for a job a guessed rejection
+     closed, the card moves it to process as usual and, if exactly one other candidate of that
+     rejection is still open, also closes that one ("also closes: X" badge) with the rejection and
+     why it moved in its notes. Several open candidates -> nothing else closes, a note names them.
+     The guessed job is recognized by its "[date] Matched by guess" note plus the accepted
+     ambiguous rejection row (the email row doesn't store which candidate was picked).
 - **Eval tooling (`qa/`):** `gmail_dataset.py` (save pre-filtered mail with bodies),
   `label_emails.py` (port 5001, review labels), `gmail_eval.py` (classifier), `gmail_match_eval.py`
   (matcher, fed the classifier's saved output so the two are scored separately), and
@@ -1106,8 +1111,6 @@ inside `site/itayzahor/`, never from the JobBot root.
   `interview_prep`; (4) one `find_job` tool returning the full best match, so a lookup is one call.
 - **"Tell me about yourself / why this job" paragraph** (user, 2026-11-12): the tailoring agent
   also writes one per job, for application forms and interviews.
-- **Gmail Inbox:** when an interview email arrives for a job that was closed by a guess, switch it
-  automatically (today: Reopen on the Closed tab).
 
 ## Rejected: Secret Hunter (secrethunter.io)
 Investigated as an extra source; not pursued. Its `/jobs/search` endpoint has no public API - the
