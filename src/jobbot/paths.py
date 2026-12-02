@@ -18,6 +18,8 @@ DB_PATH = Path(os.environ.get("JOBBOT_DB_PATH", DATA_DIR / "jobs.db"))
 # The user's candidate profile (resume master record) - personal, so it lives in gitignored data/.
 PROFILE_PATH = Path(os.environ.get("JOBBOT_PROFILE_PATH", DATA_DIR / "profile.md"))
 SCRAPE_STATE_PATH = DATA_DIR / "scrape_state.json"
+# What a running scrape is doing right now ("LinkedIn 3/9") - exists only while one runs.
+SCRAPE_PROGRESS_PATH = DATA_DIR / "scrape_progress.json"
 # Resume tailoring (personal content - gitignored data/). blocks.json = every approved resume
 # building block; main.json = the main resume as a selection from them; jobs/ = per-job resumes.
 # JOBBOT_RESUME_DIR: tests point this at a throwaway folder (same idea as JOBBOT_DB_PATH).

@@ -33,6 +33,18 @@ handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
 - Library: `python-jobspy` (`pip install python-jobspy`)
 - Scrapes each (search term, site) pair as a *separate* `scrape_jobs` call, not one combined
   `site_name=["linkedin", "indeed"]` call - required because of the `hours_old` quirk below.
+- **Batches, processed while scraping (2026-12-01)**: `scraper.scrape_batches()` yields each
+  (site, term) result as soon as it's in; `pipeline._scrape_and_process` runs it in a background
+  thread and filters/saves each batch on the main thread (which owns the DB connection) while the
+  next term is scraped. Before, nothing reached New until all 18 searches (~12 min) were done -
+  the user thought the scrape was broken. **All LinkedIn terms run before any Indeed term** (user
+  applies on LinkedIn): the same job on both sites is then caught by the content dedup
+  (`dedup.check`, against every job saved so far this run) and the later Indeed copy is the one
+  hidden; a job found again under another term is skipped by the URL check. `scrape_all()` (all
+  batches + `_dedup_cross_site`) remains for `qa/build_review.py` only. Progress ("LinkedIn 3/9",
+  "Checking email…") goes to `data/scrape_progress.json` via `scrape_state.set_progress` - a file,
+  since a scheduled run is another process; treated as no-scrape after 20 min without an update
+  (a killed run can't clean up).
 - `country_indeed="Israel"` (required for Indeed)
 - `location="Tel Aviv, Israel"` (or another city - LinkedIn is global, doesn't need a country param)
 - `linkedin_fetch_description=True` - critical, fetches the full description needed for step 2
@@ -82,7 +94,7 @@ handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
   `search_terms` are unioned.
 
 ## Step 1.5 - Content dedup across runs (`src/jobbot/dedup.py`, built 2026-12-01)
-The URL check and `_dedup_cross_site` (one run only) missed the same job under another URL: the
+The URL check and `_dedup_cross_site` (one run only - and since batching, `qa/` only) missed the same job under another URL: the
 other site scraped a day later, an employer posting twice, a repost. The user applied to several jobs
 twice, finding out only on the company's site after tailoring a resume. No ID solves it: LinkedIn's
 ID is per posting and its guest pages don't say "Reposted" (checked); the employer's requisition
@@ -511,9 +523,9 @@ and an ambiguous match treats an auto-closed job (never answered) as open.
   scrape on demand instead of waiting for the next scheduled one - see Scheduling below for how
   this interacts with the automatic schedule. Runs in a background thread (`threading.Thread`) so
   the request returns immediately rather than blocking on the several minutes a full scrape takes;
-  a module-level `_scraping_in_progress` flag stops a double-click (or an overlapping scheduled
-  run) from starting two concurrent scrapes against the same DB, and the page shows a disabled
-  "Scraping…" button while one is running. The page never reloads itself: it used to
+  the progress file (Step 1) plus a module-level `_scraping_in_progress` flag stop a double-click
+  or a click during a scheduled run from starting two concurrent scrapes against the same DB, and
+  the page shows a disabled "Scraping… LinkedIn 3/9" button while one (either kind) is running. The page never reloads itself: it used to
   (`<meta refresh>` every 10s), which closed any open description and jumped the list mid-read.
   Now a small script polls `GET /scrape_status?since=<page load time>` (every 10s while scraping,
   60s otherwise - so it also notices scheduled scrapes) and shows a "N new jobs found · Show them"

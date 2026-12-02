@@ -102,8 +102,15 @@ SITE_HOURS_OLD = {
 }
 
 
-def scrape_all(hours_old_override: float | None = None) -> pd.DataFrame:
-    """Run one JobSpy scrape per (search term, site) pair and combine + dedup the results.
+def scrape_batches(hours_old_override: float | None = None, on_search=None):
+    """Run one JobSpy scrape per (site, search term) pair, yielding each result as soon as it's in,
+    so pipeline.py can filter and save one batch while the next is being scraped.
+
+    Yields (step, total, site, term, DataFrame). Every LinkedIn term runs before any Indeed term:
+    the user applies on LinkedIn, and when the same job is on both sites the copy saved first is
+    the one kept (pipeline.py hides the later one as a copy - see dedup.py). A failed search is
+    logged and skipped, not yielded. on_search(site, term_number, terms_per_site), when given, is
+    called as each search starts - the dashboard's "LinkedIn 3/9" progress.
 
     hours_old_override, when given, replaces config.HOURS_OLD as the base window (still subject
     to Indeed's 48h floor above) - pipeline.py uses this to widen the window after a long gap
@@ -112,45 +119,50 @@ def scrape_all(hours_old_override: float | None = None) -> pd.DataFrame:
     something posted right at the edge of the gap).
     """
     base_hours_old = math.ceil(hours_old_override) if hours_old_override is not None else config.HOURS_OLD
-    frames = []
-    for term in config.SEARCH_TERMS:
-        for site in config.SITE_NAMES:
-            hours_old = SITE_HOURS_OLD[site](base_hours_old)
-            print(f"Scraping '{term}' on {site} (hours_old={hours_old})...")
-            try:
-                jobs = scrape_jobs(
-                    site_name=[site],
-                    search_term=term,
-                    location=config.LOCATION,
-                    distance=config.DISTANCE_MILES,
-                    country_indeed=config.COUNTRY_INDEED,
-                    linkedin_fetch_description=True,
-                    results_wanted=config.RESULTS_WANTED_PER_TERM,
-                    hours_old=hours_old,
-                )
-            except Exception as e:
-                print(f"  failed: {e}")
-                continue
-            print(f"  got {len(jobs)} results")
-            jobs["search_term"] = term
-            frames.append(jobs)
+    pairs = [(site, term) for site in config.SITE_NAMES for term in config.SEARCH_TERMS]
+    for step, (site, term) in enumerate(pairs, 1):
+        if step > 1:
             time.sleep(2)  # be polite between searches
+        if on_search:
+            on_search(site, config.SEARCH_TERMS.index(term) + 1, len(config.SEARCH_TERMS))
+        hours_old = SITE_HOURS_OLD[site](base_hours_old)
+        print(f"Scraping '{term}' on {site} (hours_old={hours_old}) [{step}/{len(pairs)}]...")
+        try:
+            jobs = scrape_jobs(
+                site_name=[site],
+                search_term=term,
+                location=config.LOCATION,
+                distance=config.DISTANCE_MILES,
+                country_indeed=config.COUNTRY_INDEED,
+                linkedin_fetch_description=True,
+                results_wanted=config.RESULTS_WANTED_PER_TERM,
+                hours_old=hours_old,
+            )
+        except Exception as e:
+            print(f"  failed: {e}")
+            continue
+        print(f"  got {len(jobs)} results")
+        jobs = jobs.drop_duplicates(subset="job_url").copy()
+        jobs["search_terms"] = term
+        jobs["description"] = jobs["description"].apply(_unescape_markdown)
+        yield step, len(pairs), site, term, jobs
 
+
+def scrape_all(hours_old_override: float | None = None) -> pd.DataFrame:
+    """Every batch from scrape_batches() in one DataFrame, merged and deduped - for qa/build_review.py
+    and this module's __main__. The live pipeline uses scrape_batches() directly.
+
+    A job can surface under multiple search terms - all of them are kept per URL (search_terms,
+    comma-joined) before dropping duplicate rows, instead of losing that provenance."""
+    frames = [df for *_, df in scrape_batches(hours_old_override)]
     if not frames:
         return pd.DataFrame(columns=[*COLUMNS, "search_terms"])
 
     combined = pd.concat(frames, ignore_index=True)
-
-    # A job can surface under multiple search terms - collect all of them per URL before
-    # dropping duplicate rows, instead of silently losing that provenance to drop_duplicates.
-    terms_by_url = combined.groupby("job_url")["search_term"].agg(lambda s: ", ".join(sorted(set(s))))
+    terms_by_url = combined.groupby("job_url")["search_terms"].agg(lambda s: ", ".join(sorted(set(s))))
     combined = combined.drop_duplicates(subset="job_url").copy()
     combined["search_terms"] = combined["job_url"].map(terms_by_url)
-    combined = combined.drop(columns=["search_term"])
-
-    combined["description"] = combined["description"].apply(_unescape_markdown)
-    combined = _dedup_cross_site(combined)
-    return combined
+    return _dedup_cross_site(combined)
 
 
 def _dedup_cross_site(df: pd.DataFrame) -> pd.DataFrame:

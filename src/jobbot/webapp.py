@@ -85,6 +85,15 @@ def _format_posted(job: dict) -> str:
     return f"Added {_format_time_ago(first_seen)}"
 
 
+def _scrape_progress() -> str | None:
+    """What a running scrape is doing ("LinkedIn 3/9"), or None when none is running. Covers both
+    Scrape Now and a scheduled run (another process - it reports through the same progress file)."""
+    label = scrape_state.get_progress()
+    if label is None and _scraping_in_progress:
+        return "Starting…"  # this app's run, before its first progress write
+    return label
+
+
 def _run_scrape_in_background() -> None:
     global _scraping_in_progress
     try:
@@ -116,7 +125,7 @@ def dashboard():
         "dashboard.html",
         jobs=jobs,
         last_scraped=last_scraped,
-        scraping=_scraping_in_progress,
+        scrape_progress=_scrape_progress(),
         # When this page was built, in first_seen's format - /scrape_status counts jobs added after it
         loaded_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         default_max_age_days=config.MAX_JOB_AGE_DAYS,
@@ -222,7 +231,7 @@ def reopen(job_id):
 @app.route("/scrape", methods=["POST"])
 def scrape_now():
     global _scraping_in_progress
-    if not _scraping_in_progress:
+    if _scrape_progress() is None:  # not already running here or as a scheduled run
         _scraping_in_progress = True
         threading.Thread(target=_run_scrape_in_background, daemon=True).start()
     return redirect(url_for("dashboard"))
@@ -230,7 +239,8 @@ def scrape_now():
 
 @app.route("/scrape_status")
 def scrape_status():
-    """Polled by the New page instead of reloading itself: whether a Scrape Now run is still going,
+    """Polled by the New page instead of reloading itself: what a running scrape is doing (null when
+    none is),
     and how many jobs reached New since the page was loaded (`since`, UTC, first_seen's format) -
     so the page can offer "N new jobs · Show them" without closing what the user has open."""
     since = request.args.get("since", "")
@@ -239,7 +249,7 @@ def scrape_status():
         "SELECT COUNT(*) FROM jobs WHERE status = 'new' AND first_seen > ?", (since,)
     ).fetchone()[0]
     conn.close()
-    return jsonify(scraping=_scraping_in_progress, new_since=new_since,
+    return jsonify(progress=_scrape_progress(), new_since=new_since,
                    last_scraped=_format_time_ago(scrape_state.get_last_scrape_time()))
 
 
