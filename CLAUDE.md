@@ -44,7 +44,10 @@ handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
   batches + `_dedup_cross_site`) remains for `qa/build_review.py` only. Progress ("LinkedIn 3/9",
   "Checking email…") goes to `data/scrape_progress.json` via `scrape_state.set_progress` - a file,
   since a scheduled run is another process; treated as no-scrape after 20 min without an update
-  (a killed run can't clean up).
+  (a killed run can't clean up). A search with 0 results is skipped: JobSpy returns a DataFrame
+  with *no columns* then, and reading its `description` crashed every run on 2026-12-02 (Indeed
+  "product manager") - the crash skips the last-scrape timestamp, so every 15-min task firing
+  scraped again from scratch.
 - `country_indeed="Israel"` (required for Indeed)
 - `location="Tel Aviv, Israel"` (or another city - LinkedIn is global, doesn't need a country param)
 - `linkedin_fetch_description=True` - critical, fetches the full description needed for step 2

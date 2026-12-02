@@ -142,6 +142,10 @@ def scrape_batches(hours_old_override: float | None = None, on_search=None):
             print(f"  failed: {e}")
             continue
         print(f"  got {len(jobs)} results")
+        if jobs.empty:
+            # JobSpy returns a DataFrame with no columns at all for 0 results - reading
+            # jobs["description"] below raised KeyError and killed the whole run (2026-12-02).
+            continue
         jobs = jobs.drop_duplicates(subset="job_url").copy()
         jobs["search_terms"] = term
         jobs["description"] = jobs["description"].apply(_unescape_markdown)
