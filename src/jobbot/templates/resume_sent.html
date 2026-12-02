@@ -58,6 +58,7 @@
     <div class="bar">
       <a href="{{ url_for('resume.job_pdf', job_id=record.job.id) }}" target="_blank">Open PDF</a>
       <a href="{{ url_for('resume.job_pdf', job_id=record.job.id) }}?download=1">Download PDF</a>
+      {% if has_transcript %}<a href="{{ url_for('resume.job_pdf', job_id=record.job.id) }}?download=1&amp;transcript=1" title="One PDF: this resume, then your academic transcript">Download with transcript</a>{% endif %}
     </div>
     {% endif %}
     {% else %}

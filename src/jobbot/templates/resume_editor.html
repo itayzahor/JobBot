@@ -224,11 +224,13 @@
       <button type="button" class="primary" id="approve" title="Save the PDF to your Downloads folder (replacing the previous one), mark this job as applied - which locks this resume as the version you sent - and go back to New">Approve, save &amp; mark applied</button>
       {% if record.job.url %}<a href="{{ record.job.url }}" target="_blank" rel="noopener"><button type="button">Open listing ↗</button></a>{% endif %}
       <a href="{{ pdf_url }}" target="_blank" id="open-pdf" {% if not has_pdf %}hidden{% endif %}><button type="button">Open PDF</button></a>
+      {% if has_transcript %}<a href="{{ pdf_url }}?download=1&amp;transcript=1" id="dl-transcript" {% if not has_pdf %}hidden{% endif %} title="One PDF: this resume, then your academic transcript - for applications that take a single upload"><button type="button">Download with transcript</button></a>{% endif %}
       {% else %}
       {% set pdf_url = url_for('resume.main_pdf') %}
       <button type="button" class="primary" id="save">Save</button>
       <a href="{{ pdf_url }}" target="_blank" id="open-pdf" {% if not has_pdf %}hidden{% endif %}><button type="button">Open PDF</button></a>
       <a href="{{ pdf_url }}?download=1" id="dl-pdf" {% if not has_pdf %}hidden{% endif %}><button type="button">Download PDF</button></a>
+      {% if has_transcript %}<a href="{{ pdf_url }}?download=1&amp;transcript=1" id="dl-transcript" {% if not has_pdf %}hidden{% endif %} title="One PDF: your resume, then your academic transcript - for applications that take a single upload"><button type="button">Download with transcript</button></a>{% endif %}
       {% endif %}
       <span class="fit" id="fit"></span>
       <span class="zoom" title="Click the page to zoom in or out">
@@ -691,6 +693,7 @@ function savedOk(data, what) {
     .concat((data.warnings || []).map(m => ["warn", m])));
   document.getElementById("open-pdf").hidden = false;
   const dl = document.getElementById("dl-pdf"); if (dl) dl.hidden = false;
+  const dlt = document.getElementById("dl-transcript"); if (dlt) dlt.hidden = false;
   renderProjects(); markDirty();
 }
 

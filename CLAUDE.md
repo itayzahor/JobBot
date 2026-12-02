@@ -931,6 +931,12 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   line (default: the 3 jobs in the gitignored `data/resume/test_jobs.json`). First run: project
   choice/order, sidebar and requirement checks were good; About Me tended to inflate ("Experienced
   in designing LangGraph agents" for one agent) - left for the user's edits to decide.
+- **Resume + transcript in one PDF** (2026-12-02, for applications that take a single upload):
+  `?transcript=1` on any resume PDF route (main, per-job, sent) appends
+  `data/resume/transcript.pdf` after the resume with pypdf, served as "<name> - Resume and
+  Transcript.pdf". Merged on request, never stored. The "Download with transcript" button shows
+  only when that file exists (gitignored - personal; check a new copy for the national ID before
+  dropping it in).
 - `scripts/render_resume.py [json] [-o out.pdf]` renders by hand (default: the main resume);
   `resume/example_resume.json` is a made-up full resume for the public repo.
 - The rules for what tailoring may change per section (fixed blocks, About Me rewritten, projects

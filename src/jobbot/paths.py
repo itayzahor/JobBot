@@ -30,6 +30,9 @@ RESUME_JOBS_DIR = RESUME_DIR / "jobs"
 # One copy per distinct version of the main resume that was sent with an application - many
 # applications share it instead of each keeping its own copy.
 RESUME_MAIN_VERSIONS_DIR = RESUME_DIR / "main_versions"
+# The academic transcript, appended after the resume page for "resume + transcript" downloads
+# (applications that take a single upload). Optional - the button only shows when it exists.
+RESUME_TRANSCRIPT_PATH = RESUME_DIR / "transcript.pdf"
 # Gmail agent. The credentials file is the OAuth client downloaded from Google Cloud; the token is
 # created on first login and is the real key to the mailbox - both stay in gitignored data/.
 GMAIL_CREDENTIALS_PATH = DATA_DIR / "gmail_credentials.json"
