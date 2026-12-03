@@ -19,7 +19,7 @@ from datetime import date
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from jobbot import db, scrape_state
+from jobbot import db, manual_jobs, scrape_state
 from jobbot.paths import PROFILE_PATH
 
 mcp = MCPServer(
@@ -148,6 +148,37 @@ def get_job(job_id: str) -> dict:
     keys = ("id", "title", "company", "location", "site", "url", "status", "date_posted",
             "first_seen", "status_changed_at", "notes", "description")
     return {key: row[key] for key in keys}
+
+
+_ADD_RESULT = {
+    "ok": "Added {title} @ {company} to New.",
+    "restored": "{title} @ {company} was already in JobBot but hidden - it's back on New.",
+}
+
+
+@mcp.tool()
+def add_job(title: str, company: str, url: str = "", location: str = "", description: str = "") -> dict:
+    """Add a job the user wants to track that JobBot doesn't have - one the scraper missed, or one
+    with no posting link at all (a friend or relative sent it). Only call this after search_jobs
+    found no match, and only for a job the user wants added.
+
+    title and company are required. url is optional - pass the posting's link when there is one,
+    else leave it empty (never invent one). Paste the full posting text into description when the
+    user shares it: the AI resume draft reads it. The job lands on New, like a scraped one; if the
+    user already applied, follow up with mark_applied (or move_to_process) on the returned id.
+    If the job is already in JobBot (same link, same company + title, or the same posting text),
+    nothing is duplicated - the result says where it already is."""
+    if not (title.strip() and company.strip()):
+        raise ToolError("title and company are required.")
+    conn = _connect()
+    try:
+        job_id, result = manual_jobs.add_job(conn, title, company, url, location, description)
+        row = _require_job(conn, job_id)
+    finally:
+        conn.close()
+    message = _ADD_RESULT.get(result, "Already in JobBot as '{status}' - nothing added: {title} @ {company}.")
+    return {"job_id": job_id, "result": result,
+            "message": message.format(title=row["title"], company=row["company"], status=row["status"])}
 
 
 @mcp.tool()

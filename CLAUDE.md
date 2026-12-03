@@ -512,14 +512,21 @@ and an ambiguous match treats an auto-closed job (never answered) as open.
     available, so the display always has something rather than a blank when a source lacks the
     data. Computed in the `/` route (`dict(row)` + a `posted_display` key) rather than in the
     template, since Jinja doesn't parse dates.
-- **"Add a job by hand"** (collapsible form on New, `POST /add_job`): link, title, company,
-  optional location, pasted description - for a job the scraper missed (usually a search term it
-  doesn't cover). Manual entry on purpose (user: rare enough that filling a form beats a fragile
-  fetcher; `scripts/add_job.py` still fetches LinkedIn links from the command line). Skips the
-  filter, `reason = db.MANUAL_REASON` ("Added by hand"), which `expire_old_new_jobs` never expires.
-  A LinkedIn link is rewritten to the scraper's `/jobs/view/<id>` form so dedup still matches; other
-  links keep their URL with `site='manual'`. Already in the DB: rejected/deleted -> back to New,
-  otherwise a notice names the tab it's on.
+- **"Add a job by hand"** (collapsible form on New, `POST /add_job`, and the MCP `add_job` tool -
+  both call `manual_jobs.add_job`): title, company, optional link/location/pasted description - for
+  a job the scraper missed (usually a search term it doesn't cover), or one with no posting at all
+  (a relative emailed it - link optional since 2026-12-02). Manual entry on purpose (user: rare
+  enough that filling a form beats a fragile fetcher; `scripts/add_job.py` still fetches LinkedIn
+  links from the command line). Skips the filter, `reason = db.MANUAL_REASON` ("Added by hand"),
+  which `expire_old_new_jobs` never expires. A LinkedIn link is rewritten to the scraper's
+  `/jobs/view/<id>` form so dedup still matches; other links keep their URL with `site='manual'`.
+  **No link:** `url` is NULL, `site='manual'`, and the id is a hash of `manual:` + normalized
+  company + title - so adding the same job twice is caught (no date in it on purpose: re-adding a
+  job you already applied to says which tab it's on instead of duplicating it). Every "Open
+  listing" link is hidden when `url` is empty. **Content dedup** (`dedup.check`) runs on every
+  manual add: a copy of a job first seen in the last 3 days *is* that job; an older look-alike of
+  one the user acted on is added with `similar_to`. Already in the DB: rejected/deleted -> back to
+  New, otherwise a notice (or the tool's message) names the tab it's on.
 - A "Clear jobs older than [N] days" form (`POST /clear_old`, defaults to `config.MAX_JOB_AGE_DAYS`,
   asks for confirmation) - see "Stale-job expiry" in Step 3.
 - A "Last scraped: X ago" line and a "Scrape Now" button (`POST /scrape`) let the user trigger a
@@ -544,9 +551,12 @@ Exposes the jobs DB to an LLM client (Claude Desktop / Claude Code) over stdio, 
 - SDK is `mcp` **2.x**: `FastMCP` is now `mcp.server.mcpserver.MCPServer`. Anticipated failures
   must raise `ToolError` - any other exception is treated as a crash and its message is hidden
   from the model (it only sees "Error executing tool X").
-- Tools: `search_jobs`, `get_job`, `mark_applied`, `move_to_process`, `add_note`, `get_stats`,
+- Tools: `search_jobs`, `get_job`, `add_job`, `mark_applied`, `move_to_process`, `add_note`, `get_stats`,
   `get_profile`, `suggest_profile_update`; prompt: `interview_prep(company, stage)`; resource: `profile://me`. Job tools
-  wrap `db.py`, so status rules match the dashboard.
+  wrap `db.py`, so status rules match the dashboard. `add_job` shares `manual_jobs.add_job` with the
+  dashboard form (link optional - see "Add a job by hand"); its docstring tells the model to call it
+  only after `search_jobs` found nothing, never to invent a link, and to follow with `mark_applied`
+  if the user already applied. The Gmail agent's allowlist keeps it read-only, so it can't add jobs.
 - **Candidate profile** (`data/profile.md`, gitignored - personal, repo is public; path override
   `JOBBOT_PROFILE_PATH`): the user's master record - skills with honest levels, every project,
   home assignments, courses, interview stories. Exposed both as a resource (user-attached in
@@ -1095,11 +1105,6 @@ inside `site/itayzahor/`, never from the JobBot root.
   First collect the concrete ones from the user (the feedback step above will also surface them),
   then add them to `_ABOUT_RED_FLAGS` / the prompt in `tailor.py` and regression-test on the 3
   test jobs.
-- **Add a job: from the MCP server, and without a link** (user, 2026-12-01). An `add_job` MCP tool
-  wrapping the same logic as `POST /add_job` (so the model can add a job mentioned in chat), and a
-  link made optional on both paths - e.g. a job a relative sent by email to apply for. A job with
-  no URL needs another id (hash of `manual:` + company + title + date?) and `site='manual'`; the
-  dashboard's "Open listing" must handle a missing URL; dedup then rests on content (`dedup.py`).
 - **The MCP client doesn't always look a job up** (user, 2026-12-01): talking about a job in Claude
   Desktop doesn't reliably trigger `search_jobs`/`get_job`. Chosen: (1) + (2), plus "JB" in a
   message as the user's explicit "check JobBot" keyword. (1) done 2026-12-01; (2) is the user's

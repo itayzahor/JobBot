@@ -108,6 +108,13 @@ class Job:
         self.req_ids = req_ids(self.title, self.description)
 
 
+def job_from_row(row) -> Job:
+    """A Job from a db.get_dedup_candidates() row."""
+    return Job(row["id"], row["title"] or "", row["company"] or "", row["description"] or "",
+               datetime.strptime(row["first_seen"], "%Y-%m-%d %H:%M:%S"), row["status"],
+               row["site"] or "", row["location"] or "")
+
+
 def same_job(a: Job, b: Job) -> float | None:
     """Description similarity if `a` and `b` look like the same job, else None. Cheapest checks
     first: almost every pair stops at the company."""

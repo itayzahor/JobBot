@@ -278,7 +278,7 @@
             <span>{{ job.location }}</span>
             <span class="dot">·</span>
             {% if job.site %}<span class="badge site">{{ job.site }}</span><span class="dot">·</span>{% endif %}
-            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>
+            {% if job.url %}<a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>{% endif %}
         </div>
         <details>
             <summary>Description</summary>

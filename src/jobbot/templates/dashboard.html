@@ -403,7 +403,7 @@
     <details class="add-job" {% if added == 'missing' %}open{% endif %}>
         <summary>Add a job</summary>
         <form method="post" action="{{ url_for('add_job') }}" class="add-job-form">
-            <label class="wide">Link <input type="url" name="url" required placeholder="https://www.linkedin.com/jobs/view/…"></label>
+            <label class="wide">Link <span class="hint">(optional - e.g. a job someone emailed you)</span> <input type="url" name="url" placeholder="https://www.linkedin.com/jobs/view/…"></label>
             <label>Title <input type="text" name="title" required></label>
             <label>Company <input type="text" name="company" required></label>
             <label class="wide">Location <span class="hint">(optional)</span> <input type="text" name="location"></label>
@@ -417,7 +417,7 @@
     {% if added == 'ok' %}<div class="notice">Job added - it's at the top of the list.</div>
     {% elif added == 'restored' %}<div class="notice">This job was already in JobBot (hidden) - it's back on New.</div>
     {% elif added == 'new' %}<div class="notice">This job is already on New.</div>
-    {% elif added == 'missing' %}<div class="notice warn">Link, title and company are required.</div>
+    {% elif added == 'missing' %}<div class="notice warn">Title and company are required.</div>
     {% elif added %}<div class="notice warn">You already have this job - it's on the {{ status_tab.get(added, added) }} tab.</div>
     {% endif %}
 
@@ -429,12 +429,12 @@
             <span class="dot">·</span>
             {% if job.site %}<span class="badge site">{{ job.site }}</span><span class="dot">·</span>{% endif %}
             <span>{{ job.posted_display }}</span>
-            <span class="dot">·</span>
-            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>
+            {% if job.url %}<span class="dot">·</span>
+            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>{% endif %}
         </div>
         {% if job.similar %}
         <div class="similar">⚠ {{ job.similar.text }}:
-            <a href="{{ job.similar.url }}" target="_blank" rel="noopener">{{ job.similar.title }} — {{ job.similar.company }} ↗</a></div>
+            {% if job.similar.url %}<a href="{{ job.similar.url }}" target="_blank" rel="noopener">{{ job.similar.title }} — {{ job.similar.company }} ↗</a>{% else %}{{ job.similar.title }} — {{ job.similar.company }}{% endif %}</div>
         {% endif %}
         <details>
             <summary>Description</summary>

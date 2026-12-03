@@ -129,8 +129,9 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
 
     Every processed job should be inserted (even auto-rejected ones, with status='rejected') so
     dedup catches it on future scrapes instead of re-running regex/Gemini on it every run.
+    A job with no URL (added by hand - manual_jobs.py) passes its own "id" instead.
     """
-    job_id = hash_url(job["url"])
+    job_id = job.get("id") or hash_url(job["url"])
     if job_exists(conn, job_id):
         return False
     try:
@@ -144,7 +145,7 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
                 job.get("title"),
                 job.get("company"),
                 job.get("location"),
-                job["url"],
+                job.get("url"),
                 job.get("description"),
                 job.get("min_years"),
                 job.get("decision"),

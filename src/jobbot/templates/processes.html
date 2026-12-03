@@ -312,8 +312,8 @@
             <span class="dot">·</span>
             {% if job.site %}<span class="badge site">{{ job.site }}</span><span class="dot">·</span>{% endif %}
             <span class="badge process">Process</span>
-            <span class="dot">·</span>
-            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>
+            {% if job.url %}<span class="dot">·</span>
+            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>{% endif %}
         </div>
         <details>
             <summary>Description</summary>

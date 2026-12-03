@@ -56,7 +56,7 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
         # Gemini, so a copy costs no call. Jobs inserted during this run join the list as they go,
         # which is what dedups across batches: LinkedIn is scraped first, so when a job is on both
         # sites the Indeed copy is the one hidden.
-        earlier = [_dedup_job(r) for r in db.get_dedup_candidates(conn)]
+        earlier = [dedup.job_from_row(r) for r in db.get_dedup_candidates(conn)]
         counts = {"inserted": 0, "rejected": 0, "dupe": 0, "copy": 0, "error": 0}
         _scrape_and_process(conn, hours_old_override, earlier, counts)
         _finish_run(conn, counts)
@@ -148,11 +148,6 @@ def _finish_run(conn, counts: dict) -> None:
     if closed:
         print(f"{closed} applications/processes closed (no news in {db.STALE_DAYS} days)")
 
-
-def _dedup_job(row) -> dedup.Job:
-    return dedup.Job(row["id"], row["title"] or "", row["company"] or "", row["description"] or "",
-                     datetime.strptime(row["first_seen"], "%Y-%m-%d %H:%M:%S"), row["status"],
-                     row["site"] or "", row["location"] or "")
 
 
 def _process_row(conn, row, earlier: list[dedup.Job]) -> str:
