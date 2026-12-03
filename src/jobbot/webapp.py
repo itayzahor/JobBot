@@ -347,8 +347,8 @@ def notes(job_id):
     return _redirect_back(default="processes")
 
 
-def main() -> None:
+def main(port: int = 5000) -> None:
     # use_reloader=False: the debug reloader spawns a second process, which would double-fire
     # any background thread started from a request (like /scrape) - not just wasteful, it would
     # race two concurrent pipeline runs against the same DB.
-    app.run(debug=True, use_reloader=False)
+    app.run(port=port, debug=True, use_reloader=False)

@@ -29,6 +29,26 @@ restructure (below) needed zero changes to any of that live, external automation
 adds `src/` to `sys.path`, imports the real logic from `jobbot.pipeline` / `jobbot.webapp`, and
 handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
 
+## Trying it
+- **Never the real dashboard.** The `JobBot-Dashboard` task holds port 5000 on the real
+  `data/`. Check changes on a second dashboard running on copies:
+  `cp data/jobs.db <scratch>/jobs.db && cp -r data/resume <scratch>/resume`, then
+  `JOBBOT_DB_PATH=<scratch>/jobs.db JOBBOT_RESUME_DIR=<scratch>/resume venv/Scripts/python.exe app.py --port 5055`
+  and open http://localhost:5055. On the copy, Apply / Delete / Restore / Inbox Accept / notes /
+  Add a job are all safe.
+- **Never click or run, even on the copy:**
+  - **Scrape Now**: `scrape_state.json` has no override, so it resets the real schedule (and
+    makes paid Gemini calls).
+  - **Draft with AI / Redraft**: a paid Gemini call. Opening Resume on a job with no saved
+    resume starts one automatically, so pick a job that already has one unless the change is
+    about tailoring.
+  - **Approve, save & mark applied**: writes the PDF into the real Downloads folder, replacing
+    the user's resume file.
+  - `pipeline.py`, `scripts/gmail_run.py`: a real scrape and Gmail run against real state.
+- **Afterwards:** stop the server and delete the copies, because they hold the real job history.
+- **Screenshots** show real applications. They go in the report to the user and never in a
+  commit or PR (the repo is public).
+
 ## Step 1 - Scraping
 - Library: `python-jobspy` (`pip install python-jobspy`)
 - Scrapes each (search term, site) pair as a *separate* `scrape_jobs` call, not one combined
