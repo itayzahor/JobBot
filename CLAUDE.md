@@ -868,9 +868,10 @@ can't tell when text overflows the page, and the Slides print path had lost the 
 - **Editor layout (both modes):** every editor section (AI draft, Changes from main, About Me,
   Projects, Skills) is a collapsible `<details class="section">`, closed by default, opening in
   place and pushing the rest down - per user request, to focus on one section at a time. Each
-  header shows a one-line summary of its contents. On a job's page, About Me opens to three cards
-  - Strengths (default), Personal, Main resume - each editable, "Use this" puts one on the resume;
-  the chosen style and all three texts are saved with the job (`about_style`, `about_texts`).
+  header shows a one-line summary of its contents. On a job's page, About Me opens to one card per
+  version the draft offers (Ownership / Growth, or one "For this kind of job"; drafts from before
+  2026-12-07 show Strengths / Personal) plus Main resume - each editable, "Use this" puts one on
+  the resume; the chosen style and all texts are saved with the job (`about_style`, `about_texts`).
 - **Sidebar = justified items only** (user caught JavaScript/TypeScript/three databases kept on
   every draft - a prompt target "about as long as the main resume's" made the model pad with the
   main sidebar). No length target now; each item carries a `layer`: asked (posting names it),
@@ -901,8 +902,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   "C-level". **Fewer
   one-line groups**: pool groups Data + Databases are one group titled just "Data", Testing is in Development Tools. Groups are never merged under joined titles (user disliked "Backend & Frontend"): `_fix_lonely_groups` tops a lone item's group up with up to 2 more items from the same pool group that are fillers of the chosen projects (marked extra, trimmed first); still alone and only an extra -> left off; a lone asked/related/core item keeps its line; Claude Code alone under AI-Assisted Development is OK. `tailor._call_model` also retries dropped connections (httpx/httpcore), not just Gemini API errors.
 - **Prompt structure (audited 2026-11-11, input ~9.6k -> ~7.8k tokens, no quality loss):** tagged
-  parts, stable first and the job last - `<profile>`, `<resume_blocks>`, `<main_about>`,
-  `<length_limit>`, `<job_posting>` (tags, not `#` headings: the profile has its own headings).
+  parts, stable first and the job last - `<profile>`, `<resume_blocks>`, `<about_categories>`,
+  `<job_posting>` (tags, not `#` headings: the profile has its own headings; `<main_about>` and
+  `<length_limit>` went away with model-written About Me, 2026-12-07).
   `SYSTEM_INSTRUCTION` is the agent's **single rulebook** - the profile's "## Resume" section (the
   human-readable copy of the same rules, which had drifted) is left out, as are "What I'm looking
   for", Pending review / Interview stories / Personal, and the Basics bullets for military, contact,
@@ -914,6 +916,18 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   typical: ~8k in, ~2k out, 2-7k thinking. Requirement calibration rules: "partial" = less of the
   same thing (not adjacent); an unmet number (GPA, years) is "missing"; evidence respects skill
   tiers.
+- **About Me is no longer written by the model (2026-12-07, after a recruiter's review)** - this
+  replaces the "About Me wording", "max 4 lines" shortening and Strengths/Personal parts below.
+  `blocks.json` `about_library` holds the user's approved texts per job category (software
+  engineer = fallback, AI engineer, ML/CV, solutions/FDE, product/TPM, QA, data, embedded,
+  security), each with `ownership` + `growth` versions or one `fixed`. The model returns
+  `about_category` + `independence_asked` (quotes); `tailor._pick_about` picks ownership when the
+  posting asks for independence, else growth - same split as `fit` in the filter. The editor shows
+  the category's versions (AI's pick preselected; a single `fixed` version is titled "For this
+  kind of job") plus main; old drafts still show Strengths/Personal, and every draft keeps the
+  wording it was made with. `_to_selection` also puts JobBot first for AI engineer jobs and for
+  solutions jobs the model marks `ai_focused`, and ScanMate first otherwise. `qa/test_about_pick.py` covers both with made-up data. Old blocks/main are in
+  `data/resume/archive/2026-12-06/`.
 - **About Me wording** (picked by the user from a side-by-side of 4 variants x 4 jobs): sentence 1 is
   "<Title> who builds <1-2 broad areas>" with areas from a fixed list in the prompt (AI-powered
   applications, backend systems, data-driven applications, automation tools, end-to-end products,
@@ -925,10 +939,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   Military Service to the bottom edge. Measured, not word-counted (line count depends on font and
   column width): `render.py` measures the `#about` paragraph's height / line-height, a longer one
   fails the render check like an overflow (so Save refuses it), and the editor's fit badge shows
-  "About Me N/4 lines" live, red when over. The agent gets the main About Me's character count as
-  its budget (that text is exactly 4 lines) - writing to length reads far better than cutting
-  afterwards, which turned sentences into trait lists; `tailor._fit_about` measures both versions
-  and only then asks the model to shorten (2 tries), as a safety net.
+  "About Me N/4 lines" live, red when over. Since 2026-12-07 the agent no longer writes About Me
+  (every approved library text measures 3 lines), so its character budget and the
+  `_fit_about` shortening calls are gone.
 - **Resume storage** (user: "I don't want 170 copies of my main resume"). Measured: a PDF is ~22 KB, the JSON 3-12 KB, but the HTML the PDF is rendered from was ~420 KB (embedded font) and unused - `render.render()` now writes it to a temp dir (`keep_html=` only for `render_resume.py`). An application sent with the main resume points to `main_versions/<fingerprint>.pdf|json` - one copy per distinct version of the main resume (fingerprint = hash of the assembled resume), shared by every application sent with it; `sent_pdf_path()` resolves which PDF a job shows. **Retention follows the job row** (user decision, keeping the existing 90-day applied rule): `job_resumes.cleanup()` runs after `db.cleanup_old_rows()` in every `pipeline.run()` and deletes a job's resume/draft files once its row is gone (new/deleted/rejected 7d, applied/closed 90d, process never), main versions no record points to, and any leftover HTML. Whole app at the time: data 15 MB (13 MB jobs.db), resumes ~0.1 MB, venv 608 MB, Playwright browsers ~2.3 GB outside the project (3 Chromium versions; JobBot uses the newest).
 - **Resume lock - the version sent stays as sent** (built 2026-11-11, user requirement). `db.mark_applied` - the one function the dashboard's Apply, the MCP `mark_applied` and an Inbox Accept all use - calls `job_resumes.freeze()`: a saved/approved resume becomes `status='sent'`; with nothing saved, the main resume (what was actually sent) is copied in with its PDF. Idempotent. Gmail-found outside applications (`site='gmail'`) are never frozen - what was sent is unknown. `db.undo_applied` -> `unfreeze()` (an accidental Apply). The hook is a lazy import (resume imports db), never fatal, and warns to **stderr** (db runs inside the MCP server, where stdout is the protocol). A sent resume - or an applied job with nothing recorded (applied before this existed) - opens the read-only `resume_sent.html` (PDF preview + download); save and AI draft return 409. Applied/Processes cards show only "Resume sent". `paths.RESUME_DIR` honours `JOBBOT_RESUME_DIR` so tests never touch real resumes: `qa/test_resume_lock.py` (13 checks, made-up data), and `test_mcp_server.py` / `test_gmail_suggestions.py` now set it too (their mark_applied calls would otherwise freeze fake jobs into the real data/resume/jobs/).
 - **Tailoring agent** (`resume/tailor.py`, model `gemini-3.8-flash` - stronger than the filter's
@@ -944,18 +957,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   as the drop order. Rewordings are never applied - the editor shows them with "Use this wording".
   Python also drops unknown projects and skills outside the pool, keeps "C" only if the posting
   names C, **puts Java first** in its group (the user's interview language), renames a "Languages"
-  group, flags About Me red flags ("passionate", "N years", "graduate"/"student", "experienced
-  in", tool names - About Me is the user's deliberate aspirational positioning: target title first
-  ("Software Engineer focused on..."), general strengths, tools stay in the sidebar; a "more
-  personal" About Me was proposed and rejected; the user then asked for a *second* option instead:
-  the agent writes two versions every time - "Strengths" (title + focus, "Strong foundation in...")
-  and "Personal" (same first sentence, then how they work). Personal is aimed at the posting:
-  the model first quotes the soft skills the posting asks for (`soft_skills_asked`), then answers
-  them with 2-3 traits from a fixed list the profile backs (`traits_used`); role-type defaults are
-  only a fallback when the posting asks for none - an earlier version forced per-role traits and
-  would have ignored a posting that asks for teamwork. Never military in About Me (code-flagged),
-  stock phrases like "team player" flagged. The AI panel shows "Posting asks for: … → used: …"
-  and "Use this" per version; Strengths is the default), and **fits the page by dropping the
+  group (until 2026-12-07 it also wrote two About Me versions, "Strengths" and "Personal", and
+  red-flag-checked them - replaced by the approved `about_library`, see the note above), and
+  **fits the page by dropping the
   lowest-ranked bullet of the fullest project / last sidebar skill and re-rendering**. Every enforced
   rule becomes a visible note. The prompt gets the profile **minus** "Pending review" (unverified),
   "Interview stories" and "Personal". Drafts are stored as `data/resume/jobs/<id>.draft.json`,
@@ -988,7 +992,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   in the pool, under Frontend). Of these, only JavaScript is a filler; Playwright and HTML/CSS
   appear only when a posting asks for them (user's choice). Earlier per-job AI drafts
   (`<id>.draft.json`) keep the old wording on purpose, as a record of what the AI produced. Sent
-  resumes are frozen PDFs and didn't change.
+  resumes are frozen PDFs and didn't change. **Superseded 2026-12-06:** after a recruiter's review
+  JobBot and ScanMate were rewritten to 4 bullets each (old blocks/main in
+  `data/resume/archive/2026-12-06/`); drafts again keep the wording they were made with.
 
 ## Personal website (`site/itayzahor/`) - a separate git repo inside this folder
 The user's personal site (TanStack Start + React, built with Lovable) was moved here on 2026-11-23
@@ -1018,7 +1024,7 @@ inside `site/itayzahor/`, never from the JobBot root.
     (when public); no summary paragraph, no demo/diagram/stat (tried and dropped 2026-11-30: user
     wants the features, like the resume). Bullets = the project's own `card_lines` (what the product
     does for a user - ScanMate's, since its resume bullets are about how it was built), else its
-    resume bullets from `blocks.json` (`card_bullets` picks indices - Job Bot shows 4 of 7), else
+    resume bullets from `blocks.json` (`card_bullets` picks indices; Job Bot has 4 bullets since 2026-12-06 and shows them all), else
     its first `features`; max 4 on big
     cards, 3 otherwise. `card_emphasis` lists phrases bolded in dark rust; `publish_site.py` refuses
     a phrase that isn't on the card. Big cards are widest with the accent bar; small are narrower.
@@ -1117,14 +1123,15 @@ inside `site/itayzahor/`, never from the JobBot root.
     dropped) on 2026-11-29, force-pushed with the user's OK.
 
 ## To do
+- **URGENT - the order of items in the resume sidebar** (user, 2026-12-07). The right order is
+  still to be decided with the user.
 - **Resume tailoring feedback step** (user, 2026-12-01): learn from what the user changes. Every
   AI draft is stored (`<id>.draft.json`) next to the version the user approved, with
   `main_at_start` - compare them (About Me rewritten? projects swapped? bullets/skills added or
   dropped?) and turn the recurring edits into prompt/code fixes, plus an eval set to test them.
-- **About Me wording** (user, 2026-12-01): some formats and words the agent writes aren't liked.
-  First collect the concrete ones from the user (the feedback step above will also surface them),
-  then add them to `_ABOUT_RED_FLAGS` / the prompt in `tailor.py` and regression-test on the 3
-  test jobs.
+- ~~**About Me wording**~~ (user, 2026-12-01) - done another way on 2026-12-07: the user wrote and
+  approved every About Me (`about_library`), the agent only picks. New wording = editing the
+  library, not the prompt.
 - **The MCP client doesn't always look a job up** (user, 2026-12-01): talking about a job in Claude
   Desktop doesn't reliably trigger `search_jobs`/`get_job`. Chosen: (1) + (2), plus "JB" in a
   message as the user's explicit "check JobBot" keyword. (1) done 2026-12-01; (2) is the user's
@@ -1136,6 +1143,10 @@ inside `site/itayzahor/`, never from the JobBot root.
   `interview_prep`; (4) one `find_job` tool returning the full best match, so a lookup is one call.
 - **"Tell me about yourself / why this job" paragraph** (user, 2026-11-12): the tailoring agent
   also writes one per job, for application forms and interviews.
+- **Embeddings as a free pre-filter** (user, 2026-12-07): embed each job and compare it with
+  applied/deleted jobs to screen out obvious misses before the Gemini filter (a local embedding
+  model costs nothing). Not for picking About Me categories - that rides on the tailoring call at
+  no extra cost, and ownership-vs-growth depends on specific phrases embeddings don't capture.
 
 ## Rejected: Secret Hunter (secrethunter.io)
 Investigated as an extra source; not pursued. Its `/jobs/search` endpoint has no public API - the

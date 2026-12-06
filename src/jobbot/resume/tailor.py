@@ -4,7 +4,7 @@ Same split as the job filter (where `fit` is derived in code, never asked of the
 - The model makes one structured call. It quotes the job's requirements first and marks each
   one have / partial / missing against the profile (quote-first, like the filter and the Gmail
   classifier). Then it picks 2 projects and *ranks* their bullets by number, builds the skills
-  sidebar, writes About Me, and may suggest (rarely) a rewording of a bullet.
+  sidebar, picks the About Me category, and may suggest (rarely) a rewording of a bullet.
 - Python turns that into a selection and enforces what the model can't be trusted with:
   - bullets are copied from blocks.json by number, so approved wording can't drift, and always
     keep their approved order - the user wrote them to tell the project's story in sequence. The
@@ -12,9 +12,13 @@ Same split as the job filter (where `fit` is derived in code, never asked of the
   - rewordings are never applied - they come back as suggestions the user can accept in the editor;
   - unknown projects and skills outside the pool are dropped; "C" stays only if the job names C;
     Java is always the first programming language (the user's interview language);
-  - About Me is checked against the profile's rules (no "passionate", no years of experience);
-  - About Me length: both versions are measured in rendered lines; one longer than
-    render.MAX_ABOUT_LINES gets a focused "shorten this to ~N characters" call (up to 2 tries);
+  - About Me is never written by the model (user, 2026-12-07: generated ones kept falling back on
+    stock phrases). blocks.json "about_library" holds the user's approved texts per job category;
+    the model names the category and quotes any wording that asks for independence, and Python
+    picks the version: "ownership" when the posting asks for independence, else "growth" (a
+    category with one version always gets it);
+  - project order: jobbot first for AI engineer jobs and AI-focused solutions jobs, scanmate first
+    otherwise when chosen (a recruiter's review: lead with ScanMate for general software roles);
   - page fit: render, and while it overflows, drop the lowest-ranked bullet from the project with
     the most bullets left, or the last sidebar skill, and render again.
 
@@ -92,19 +96,14 @@ class SkillGroup(BaseModel):
     items: list[SkillItem]
 
 
-class Shortened(BaseModel):
-    text: str
-
-
 class TailoredDraft(BaseModel):
     requirements: list[Requirement]
     projects: list[ProjectPick]
     skills: list[SkillGroup]
-    about: str = Field(description="About Me, strengths version")
-    soft_skills_asked: list[str] = Field(description="Soft skills / personal traits the posting asks for, each quoted briefly; empty if none")
-    traits_used: list[str] = Field(description="The candidate traits (from the list) used in about_personal")
-    about_personal: str = Field(description="About Me, personal version - same first sentence")
-    about_why: str = Field(description="One short sentence: what the About Me is aimed at")
+    about_category: str = Field(description="The About Me category id from <about_categories>")
+    ai_focused: bool = Field(description="True if the job's core work is building with AI / LLMs")
+    independence_asked: list[str] = Field(description="The posting's words asking for independence / ownership, each quoted briefly; empty if none")
+    about_why: str = Field(description="One short sentence: why this About Me category")
     rewordings: list[Reword] = Field(description="Usually empty - see the instructions")
     extras: list[SkillItem] = Field(description="More pool skills ranked most relevant first, to fill leftover sidebar space (layer 'extra')")
 
@@ -113,8 +112,9 @@ SYSTEM_INSTRUCTION = """You tailor a candidate's one-page resume to a specific j
 
 You get, each in its own tag: <profile> (the truth about the candidate - only claim what it
 shows), <resume_blocks> (the approved projects with numbered bullets, the skills each used and
-which of those the candidate is comfortable using as fillers, and the skill pool), <main_about>
-(their main About Me - the style and length to match), <length_limit>, and <job_posting>.
+which of those the candidate is comfortable using as fillers, and the skill pool),
+<about_categories> (the job categories the candidate has an approved About Me for), and
+<job_posting>.
 
 Work in this order:
 1. requirements: list the posting's real requirements (skills, technologies, kinds of experience,
@@ -130,9 +130,9 @@ Work in this order:
      "coursework" is never described as mastered or fluent.
 2. projects: choose exactly 2 projects (by id) that best prove the requirements. Rough guide,
    unless the posting clearly points elsewhere: AI engineer / AI solutions -> jobbot + scanmate;
-   software engineer -> jobbot + scanmate (mobile roles: video_platform); data roles -> jobbot +
-   cancer_atlas. jobbot is the strongest and most recent project. Order the 2 projects by
-   relevance to the job. For each, rank ALL its bullet numbers from most to least relevant to this
+   software engineer -> scanmate + jobbot (mobile roles: video_platform); data roles -> jobbot +
+   cancer_atlas. Order: jobbot first for AI engineer jobs and AI-focused solutions jobs; otherwise
+   scanmate first when it is one of the 2 (code enforces both). For each, rank ALL its bullet numbers from most to least relevant to this
    job. The ranking does NOT change the order on the resume - the bullets always appear in their
    approved order, which tells the project's story; it only decides which bullet is removed first
    if the page runs out of space.
@@ -169,50 +169,16 @@ Work in this order:
    AI-Assisted Development is fine). Never invent combined group names - use the pool's group
    names. Never name the programming-language group "Languages". Never add a skill the candidate
    lacks, even if the posting requires it - that belongs in requirements as "missing".
-4. about: a short positioning statement in the style of <main_about>. The candidate presents
-   themselves by the title they are applying for, not by their current status - this is
-   deliberate, so never write "graduate", "student", "aspiring", "junior" or "entry-level". The
-   title is "Software Engineer", or "AI Engineer" when the role is clearly AI engineering.
-   - Sentence 1: "<Title> who builds <1-2 broad areas>", optionally followed by the purpose
-     ("that solve real-world problems"). Areas ONLY from this list - each is backed by the
-     candidate's projects: AI-powered applications, backend systems, data-driven applications,
-     automation tools, end-to-end products, computer vision applications, mobile apps. Pick the
-     areas closest to this job. For a role the candidate doesn't closely fit, pick the closest
-     GENERAL area - never a technique, an architecture term or a niche overlap with the posting
-     (never "multi-stage processing pipelines"), and never anything you marked "missing" or
-     "partial" in requirements. Two areas sharing a noun are combined ("data-driven and
-     AI-powered applications", not "data-driven applications and AI-powered applications").
-   - Sentence 2: "Strong foundation in ..." + 3-4 DISCIPLINES (not tasks) that the profile backs
-     and that matter for this job: system design, system architecture, backend development, API
-     design, databases, data analysis, machine learning, LLM integration, evaluation and testing,
-     algorithms, problem solving, technical decision-making, end-to-end product development.
-     Never narrow tasks ("latency analysis", "dynamic SQL query design") and never words that mean
-     something else in this posting's field ("performance evaluation" for a hardware role).
-   about_personal: a second version for the candidate to choose from. The SAME sentence 1; then
-   how the candidate works as a person and teammate, aimed at what THIS posting asks for:
-   - First fill soft_skills_asked: quote the soft skills / personal traits the posting asks for
-     ("team player", "excellent communication skills", "ownership", ...). Empty if none.
-   - Then answer them with the 2-3 best-fitting traits from this list only (backed by the
-     profile): ownership (builds things end to end, builds tools they actually use); clear
-     communication (keeps people updated, raises problems early, writes trade-offs down openly);
-     teamwork (owns a clear part of a shared project and delivers it); adapting to change
-     (re-plans and still delivers when a partner drops out or an approach stops working); creative
-     problem solving (combines imperfect pieces into something that works); persistence and a
-     can-do attitude toward hard, open-ended problems; deciding from data and testing (measures
-     results, checks AI output instead of trusting it blindly); learning new tools quickly.
-   - Only if the posting asks for no soft skills, fall back by role type: AI roles - creative
-     problem solving, can-do attitude, deciding from data and testing; data roles - adapting to
-     change plus ownership or communication; other roles - ownership plus communication.
-   - Write sentence 2 led by VERBS, as one natural sentence - e.g. "Takes full ownership from
-     design to delivery, learns new tools quickly, and adapts as requirements change." Never the
-     "Brings X, Y, and Z" pattern (it turns traits into a stiff list of nouns).
-   - Put the chosen traits in traits_used.
-   Both versions: no tool, library, framework or language names (they're in Projects and the
-   sidebar), no project names, no metrics, no "experienced in", no "passionate", no years of
-   experience, never military service or reserve duty (it has its own section), no stock phrases
-   ("team player", "self-starter", "go-getter", "detail-oriented", "results-driven",
-   "fast-paced"). Don't claim anything the profile doesn't show (e.g. production deployment,
-   leading teams).
+4. About Me: you do NOT write it - the candidate has approved texts per job category.
+   - about_category: the id from <about_categories> that matches the job's day-to-day work best.
+     A data scientist job is "data", not "ml_cv". Support / helpdesk jobs are
+     "software_engineer". When nothing fits, "software_engineer".
+   - ai_focused: true if the job's core work is building with AI / LLMs (an AI solutions engineer,
+     an FDE deploying AI agents), false if AI is only mentioned in passing.
+   - independence_asked: quote the posting's words that ask for working independently or owning
+     work ("work independently", "self-starter", "high ownership", "autonomous", "take end-to-end
+     ownership"). Teamwork or communication words alone don't count. Empty if none.
+   - about_why: one short sentence - which category and why.
 """
 
 
@@ -291,21 +257,8 @@ def _call_model(prompt: str, schema=None, system: str | None = None):
 
 
 _C_RE = re.compile(r"(?<![\w+#.])C(?![\w+#-])")  # the language C, not C++ / C# / "C-level"
-_ABOUT_RED_FLAGS = [(re.compile(r"\bpassionate\b", re.I), 'uses "passionate"'),
-                    (re.compile(r"\b\d+\+?\s*(years?|yrs)\b", re.I), "mentions years of experience"),
-                    (re.compile(r"\b(graduate|student|aspiring|junior|entry[- ]level)\b", re.I),
-                     "describes you by status, not by title"),
-                    (re.compile(r"\bexperienced in\b", re.I), 'says "experienced in"'),
-                    (re.compile(r"\b(military|reserv\w*|army|IDF|combat|soldier)\b", re.I),
-                     "mentions the military - it has its own section"),
-                    # The model kept writing this for a hardware role despite the prompt: there it
-                    # means modeling chip throughput/power, which the candidate hasn't done.
-                    (re.compile(r"\bperformance (analysis|evaluation|modell?ing)\b", re.I),
-                     'says "performance analysis/evaluation" - in hardware/systems postings that '
-                     "means something you haven't done")]
-_CLICHE_RE = re.compile(r"\b(team player|self[- ]starter|go[- ]getter|detail[- ]oriented|results[- ]driven|fast[- ]paced)\b", re.I)
-# Domain words are fine in About Me; tool names are not (they're in Projects and the sidebar).
-_ABOUT_OK_POOL_TERMS = {"Computer Vision", "AI Agents", "LLM APIs", "Prompt Engineering"}
+FALLBACK_ABOUT_CATEGORY = "software_engineer"
+_ABOUT_LABELS = {"fixed": "For this kind of job"}  # card titles the editor shows
 
 
 def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str],
@@ -339,6 +292,13 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
     if len(chosen) > MAX_PROJECTS:
         notes.append(f"Kept the first {MAX_PROJECTS} of {len(chosen)} projects")
         chosen = chosen[:MAX_PROJECTS]
+    # Which project leads: JobBot for AI engineer jobs, ScanMate for everything else it's chosen for.
+    # AI solutions / FDE jobs count as AI roles too (user, 2026-12-07).
+    ai_role = draft.about_category == "ai_engineer" or (draft.about_category == "solutions" and draft.ai_focused)
+    lead = "jobbot" if ai_role else "scanmate"
+    if any(c["id"] == lead for c in chosen) and chosen[0]["id"] != lead:
+        chosen.sort(key=lambda c: c["id"] != lead)
+        notes.append(f"Put {projects[lead]['title'].split(' – ')[0]} first")
 
     pool = {item for g in blocks["skill_pool"] for item in g["items"]}
     courses = next((set(g["items"]) for g in blocks["skill_pool"] if g["group"] == COURSEWORK_GROUP), set())
@@ -428,20 +388,7 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
             g["items"].remove("Java")
             g["items"].insert(0, "Java")
 
-    for label, text in (("About Me", draft.about), ("About Me (personal)", draft.about_personal)):
-        for pattern, problem in _ABOUT_RED_FLAGS:
-            if pattern.search(text):
-                notes.append(f"{label} {problem} - against your resume rules, check it")
-        tools = [item for item in pool - _ABOUT_OK_POOL_TERMS
-                 if re.search(rf"(?<![\w+#]){re.escape(item)}(?![\w+#])", text)]
-        if tools:
-            notes.append(f"{label} names tools ({', '.join(sorted(tools))}) - those belong in the sidebar, check it")
-        cliches = _CLICHE_RE.findall(text)
-        if cliches:
-            notes.append(f"{label} uses stock phrases ({', '.join(cliches)}) - check it")
-        if label.endswith("(personal)") and re.search(r"\bBrings\b", text):
-            notes.append(f'{label} uses the "Brings X, Y, and Z" list - a verb-led sentence reads better')
-    return {"about": draft.about.strip(), "projects": chosen, "skills": skills}, drop_order
+    return {"about": "", "projects": chosen, "skills": skills}, drop_order  # about: _pick_about()
 
 
 def _place_coursework(skills: list[dict]) -> None:
@@ -458,33 +405,31 @@ def _place_coursework(skills: list[dict]) -> None:
         skills.append(group)
 
 
-_SHORTEN_INSTRUCTION = """You shorten a resume's About Me paragraph so it fits its space. Keep the
-first sentence's title and focus, keep the same meaning and style, cut words rather than ideas
-where possible, and add nothing new - no new claims, tools or traits."""
+def _about_categories_for_prompt(blocks: dict) -> str:
+    return "\n".join(f"- {c['id']}: {c['for']}" for c in blocks.get("about_library", []))
 
 
-def _fit_about(selection: dict, blocks: dict, options: dict, notes: list[str]) -> None:
-    """Make every About Me version fit in render.MAX_ABOUT_LINES lines (measured, not guessed).
-    `options` is {label: text}, edited in place; the strengths version is the one on the resume."""
-    resume = content.assemble(selection, blocks)
-    for attempt in range(3):
-        labels = list(options)
-        counts = render.about_line_counts(resume, [options[k] for k in labels])
-        too_long = {k: n for k, n in zip(labels, counts) if n > render.MAX_ABOUT_LINES}
-        if not too_long:
-            break
-        if attempt == 2:
-            for k, n in too_long.items():
-                notes.append(f"About Me ({k}) is still {n} lines after shortening - max {render.MAX_ABOUT_LINES}, shorten it by hand")
-            break
-        for k, n in too_long.items():
-            text = options[k]
-            budget = int(len(text) * render.MAX_ABOUT_LINES / n * 0.93)  # characters per line x 4, a bit under
-            short, _ = _call_model(f"Shorten to at most {budget} characters:\n\n{text}",
-                                   schema=Shortened, system=_SHORTEN_INSTRUCTION)
-            notes.append(f"Shortened the {k} About Me from {n} lines to fit {render.MAX_ABOUT_LINES}")
-            options[k] = short.text.strip()
-    selection["about"] = options["Strengths"]
+def _pick_about(category: str, independence_asked: list[str], blocks: dict,
+                notes: list[str]) -> tuple[str, list[dict]]:
+    """The model's category + the posting's independence quotes -> (the approved text to put on
+    the resume, every version of that category for the editor's cards). Never writes text.
+    Ownership when the posting asks for independence, else growth; a one-version category
+    ("fixed", or QA's growth-only) always gets its one version."""
+    library = {c["id"]: c for c in blocks.get("about_library", [])}
+    if category not in library:
+        notes.append(f"Unknown About Me category '{category}' - used {FALLBACK_ABOUT_CATEGORY}")
+        category = FALLBACK_ABOUT_CATEGORY
+    versions = library[category]["versions"]
+    if len(versions) == 1:
+        key = next(iter(versions))
+    else:
+        key = "ownership" if independence_asked and "ownership" in versions else "growth"
+    # "style" is the version key the editor saves; "label" is what the card says.
+    options = [{"style": k.capitalize(), "label": _ABOUT_LABELS.get(k, k.capitalize()), "text": t,
+                "chosen": k == key, "category": category,
+                **({"asked": independence_asked} if k == "ownership" else {})}
+               for k, t in versions.items()]
+    return versions[key], options
 
 
 # A one-item group is allowed for these; any other lone item gets company from its own pool group
@@ -577,18 +522,13 @@ def draft_for_job(job: dict) -> dict:
     Output: {"selection", "requirements", "project_reasons", "about_why", "rewordings", "notes",
              "model", "tokens"} - `selection` is valid (checked) and fits on one page.
     """
-    blocks, main = content.load_blocks(), content.load_main()
+    blocks = content.load_blocks()
     # Stable parts first, the job last. Each part is wrapped in a tag: the profile has its own
     # markdown headings, so heading-delimited sections would blur into each other.
     prompt = (
         f"<profile>\n{_profile_for_prompt()}\n</profile>\n\n"
         f"<resume_blocks>\n{_blocks_for_prompt(blocks)}\n</resume_blocks>\n\n"
-        f"<main_about>\n{main['about']}\n</main_about>\n\n"
-        # The main About Me is exactly the space available, so its length is the budget for both
-        # versions - writing to length reads better than shortening afterwards (_fit_about is the net).
-        f"<length_limit>\nBoth About Me versions must fit in {render.MAX_ABOUT_LINES} lines on the resume: "
-        f"at most {len(main['about'])} characters each, including spaces - <main_about> is exactly that "
-        f"long. Use complete, natural sentences, not a list of traits.\n</length_limit>\n\n"
+        f"<about_categories>\n{_about_categories_for_prompt(blocks)}\n</about_categories>\n\n"
         f"<job_posting>\nTitle: {job.get('title', '')}\nCompany: {job.get('company', '')}\n\n"
         f"{job.get('description') or '(no description)'}\n</job_posting>"
     )
@@ -597,14 +537,11 @@ def draft_for_job(job: dict) -> dict:
     notes: list[str] = []
     skill_reasons: dict = {}
     selection, drop_order = _to_selection(draft, blocks, job, notes, skill_reasons)
+    selection["about"], about_options = _pick_about(draft.about_category.strip(),
+                                                    draft.independence_asked, blocks, notes)
     check = content.check(selection, blocks)
     if not check.ok:
         raise RuntimeError("The draft broke a resume rule: " + "; ".join(check.errors))
-    abouts = {"Strengths": draft.about.strip(), "Personal": draft.about_personal.strip()}
-    _fit_about(selection, blocks, abouts, notes)
-    if any("still" in n and "About Me (Strengths)" in n for n in notes):
-        selection["about"] = main["about"]  # the resume must still pass the line check
-        notes.append("Used your main About Me on the resume until the Strengths version is shortened")
     selection = _fit(selection, drop_order, blocks, notes, skill_reasons.pop("_extras_order", []))
     extras = {k for k, v in skill_reasons.items() if isinstance(v, dict) and v.get("layer") == "extra"}
     # Trimming can leave a one-item group: now only drop lone extras (adding could overflow again).
@@ -619,9 +556,7 @@ def draft_for_job(job: dict) -> dict:
         "project_reasons": {p.id: f"{titles.get(p.id, p.id)}: {p.why}" for p in draft.projects
                             if p.id in {c['id'] for c in selection['projects']}},
         "about_why": draft.about_why,
-        "about_options": [{"style": "Strengths", "text": abouts["Strengths"]},
-                          {"style": "Personal", "text": abouts["Personal"],
-                           "asked": draft.soft_skills_asked, "traits": draft.traits_used}],
+        "about_options": about_options,
         "rewordings": _rewordings(draft, blocks),
         "skill_reasons": skill_reasons,
         "notes": notes,

@@ -190,10 +190,10 @@
     <details class="panel section" id="about-panel">
       <summary><h2>About Me</h2><span class="sum" id="about-sum"></span></summary>
       {% if mode == 'job' %}
-      <p class="hint">Three versions - edit any of them, and press "Use this" on the one you want on the resume.</p>
+      <p class="hint">Your approved versions for this kind of job, plus your main one - edit any of them, and press "Use this" on the one you want on the resume.</p>
       <div id="about-options"></div>
       {% else %}
-      <p class="hint">Start from a saved version, then edit freely.</p>
+      <p class="hint">Start from an approved version, then edit freely.</p>
       <div class="row" style="margin-bottom:0.5rem">
         <select id="about-version"></select>
         <button type="button" id="about-use">Use this version</button>
@@ -254,10 +254,25 @@ const MODE = {{ mode|tojson }};          // "main" or "job"
 const MAIN = {{ main|tojson }};          // the current main resume - what a job resume is compared to
 let jobStatus = {{ (record.status if record and record.created_at else "none")|tojson }};
 let DRAFT = {{ draft|tojson }};          // the AI draft for this job, or null
-// About Me versions (job mode): the three cards' texts and which one is on the resume.
-const ABOUT_STYLES = [["strengths", "Strengths"], ["personal", "Personal"], ["main", "Main resume"]];
+// About Me versions (job mode): one card per version the AI draft offers (Ownership / Growth, or
+// a single one - older drafts have Strengths / Personal), plus the main resume's.
 const SAVED_ABOUT = {{ ({"style": record.get("about_style"), "texts": record.get("about_texts")} if record else {})|tojson }};
 let aboutTexts = {}, aboutStyle = "main";
+function aboutStyles() {
+  const opts = (DRAFT && DRAFT.about_options) || [];
+  const styles = opts.length ? opts.map(o => [o.style.toLowerCase(), o.label || o.style]) : [["ownership", "Ownership"], ["growth", "Growth"]];
+  for (const k of Object.keys((SAVED_ABOUT && SAVED_ABOUT.texts) || {}))  // versions saved with an older draft
+    if (k !== "main" && !styles.some(s => s[0] === k)) styles.push([k, k[0].toUpperCase() + k.slice(1)]);
+  return styles.concat([["main", "Main resume"]]);
+}
+// The version the AI picked (newer drafts mark it; older ones put Strengths first).
+const draftPick = () => { const opts = (DRAFT && DRAFT.about_options) || [];
+  const o = opts.find(x => x.chosen) || opts[0]; return o ? o.style.toLowerCase() : null; };
+function draftAboutTexts() {
+  const t = {};
+  for (const [style] of aboutStyles()) t[style] = style === "main" ? MAIN.about : draftAbout(style);
+  return t;
+}
 
 // Editor state. Each bullet remembers the approved text it started from (orig), so an edit can be
 // saved as a replacement of that approved wording.
@@ -297,10 +312,14 @@ function replacements() {
 // ---------- rendering the editor ----------
 function renderAboutVersions() {
   if (MODE !== "main") return;
-  document.getElementById("about-version").innerHTML = BLOCKS.about_versions
-    .map((v, i) => `<option value="${i}">${esc(v.text.slice(0, 70))}…</option>`).join("");
+  document.getElementById("about-version").innerHTML = aboutLibrary()
+    .map((v, i) => `<option value="${i}">${esc(v.label)}</option>`).join("");
   document.getElementById("about").value = state.about;
 }
+
+// Every approved About Me (blocks.json about_library), flattened for the main resume's dropdown.
+const aboutLibrary = () => (BLOCKS.about_library || []).flatMap(c => Object.entries(c.versions).map(([k, text]) =>
+  ({ label: `${c.id.replace(/_/g, " ")}${Object.keys(c.versions).length > 1 ? " · " + k : ""}: ${text.slice(0, 60)}…`, text })));
 
 // ---------- About Me versions (job mode) ----------
 function draftAbout(style) {
@@ -310,12 +329,12 @@ function draftAbout(style) {
 // Fill the three cards: main from the main resume, strengths/personal from the AI draft, then any
 // edits saved with this job; the card in use always holds what's actually on the resume.
 function initAbout() {
-  aboutTexts = { strengths: draftAbout("strengths"), personal: draftAbout("personal"), main: MAIN.about };
+  aboutTexts = draftAboutTexts();
   for (const [k, v] of Object.entries((SAVED_ABOUT && SAVED_ABOUT.texts) || {})) if (v) aboutTexts[k] = v;
   const saved = SAVED_ABOUT && SAVED_ABOUT.style;
   if (saved && aboutTexts[saved] != null) aboutStyle = saved;
-  else aboutStyle = ["strengths", "personal", "main"].find(s => aboutTexts[s] && aboutTexts[s].trim() === state.about.trim())
-    || (DRAFT ? "strengths" : "main");
+  else aboutStyle = aboutStyles().map(s => s[0]).find(s => aboutTexts[s] && aboutTexts[s].trim() === state.about.trim())
+    || draftPick() || "main";
   aboutTexts[aboutStyle] = state.about;
 }
 function chooseAbout(style) {
@@ -324,14 +343,19 @@ function chooseAbout(style) {
 }
 function renderAboutOptions() {
   const el = document.getElementById("about-options"); if (!el) return;
-  const personal = DRAFT && (DRAFT.about_options || []).find(x => x.style.toLowerCase() === "personal");
-  el.innerHTML = ABOUT_STYLES.map(([style, label]) => {
+  const opts = (DRAFT && DRAFT.about_options) || [], pick = draftPick();
+  el.innerHTML = aboutStyles().map(([style, label]) => {
     const text = aboutTexts[style], chosen = style === aboutStyle;
-    const why = style === "personal" && personal && personal.traits ? `<div class="ev">${personal.asked && personal.asked.length
-        ? `Posting asks for: ${personal.asked.map(a => "“" + esc(a) + "”").join(", ")}`
-        : "The posting doesn't ask for soft skills - used the defaults for this kind of role"} → used: ${esc(personal.traits.join(", "))}</div>` : "";
+    const o = opts.find(x => x.style.toLowerCase() === style);
+    let why = "";
+    if (o && o.traits)  // an older draft's Personal version
+      why = `<div class="ev">${o.asked && o.asked.length ? `Posting asks for: ${o.asked.map(a => "“" + esc(a) + "”").join(", ")}`
+        : "The posting doesn't ask for soft skills - used the defaults for this kind of role"} → used: ${esc(o.traits.join(", "))}</div>`;
+    else if (o && style === "ownership")
+      why = `<div class="ev">${o.asked && o.asked.length ? `Posting asks for independence: ${o.asked.map(a => "“" + esc(a) + "”").join(", ")}`
+        : "The posting doesn't ask for independence"}</div>`;
     return `<div class="about-opt${chosen ? " chosen" : ""}">
-      <div class="row"><b class="grow">${label}${style === "strengths" ? ' <span class="ev" style="font-weight:400">(default)</span>' : ""}</b>
+      <div class="row"><b class="grow">${label}${style === pick ? ' <span class="ev" style="font-weight:400">(AI\'s pick)</span>' : ""}</b>
         ${text == null ? "" : chosen ? '<span class="m have">On the resume</span>' : `<button type="button" data-about-style="${style}">Use this</button>`}</div>
       ${text == null ? '<p class="hint" style="margin:0">Press "Draft with AI" to get this version.</p>'
         : `<textarea class="about-text" data-style="${style}" rows="3">${esc(text)}</textarea>`}${why}</div>`;
@@ -342,7 +366,7 @@ function renderAboutOptions() {
 // ---------- one-line summaries on the collapsed section headers ----------
 function renderSummaries() {
   const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-  const label = (ABOUT_STYLES.find(s => s[0] === aboutStyle) || [, ""])[1];
+  const label = (aboutStyles().find(s => s[0] === aboutStyle) || [, ""])[1];
   set("about-sum", (MODE === "job" ? label + ": " : "") + state.about.trim());
   set("projects-sum", state.projects.map(p => PROJECTS[p.id].title.split(" – ")[0] + ` (${p.bullets.length})`).join(" · "));
   set("skills-sum", state.skills.map(g => g.group).join(" · "));
@@ -503,7 +527,7 @@ function renderStatus() {
 // ---------- editing ----------
 if (MODE === "main") {
   document.getElementById("about-use").onclick = () => {
-    state.about = BLOCKS.about_versions[document.getElementById("about-version").value].text;
+    state.about = aboutLibrary()[document.getElementById("about-version").value].text;
     document.getElementById("about").value = state.about; renderSummaries(); schedulePreview();
   };
   document.getElementById("about").oninput = e => { state.about = e.target.value; renderSummaries(); schedulePreview(); };
@@ -731,8 +755,8 @@ if (MODE === "main") {
   document.getElementById("approve").onclick = e => withBusy(e.currentTarget, "Saving…", saveJob(true));
   const loadDraft = () => {
     loadState(DRAFT.selection);
-    aboutTexts = { strengths: draftAbout("strengths"), personal: draftAbout("personal"), main: MAIN.about };
-    aboutStyle = aboutTexts.strengths != null ? "strengths" : "main"; state.about = aboutTexts[aboutStyle];
+    aboutTexts = draftAboutTexts();
+    aboutStyle = draftPick() && aboutTexts[draftPick()] != null ? draftPick() : "main"; state.about = aboutTexts[aboutStyle];
     renderAll();
   };
   // "Use this wording": swap the approved bullet for the suggestion, for this job only.

@@ -277,16 +277,10 @@
         }
       ],
       "card_emphasis": [
-        "scrapes LinkedIn and Indeed",
-        "Gemini API",
+        "Scrapes LinkedIn and Indeed",
+        "evaluation harness",
         "MCP server",
         "tailors my resume"
-      ],
-      "card_bullets": [
-        0,
-        1,
-        4,
-        6
       ],
       "next": "Learning from feedback: every AI resume draft is saved next to the version I actually sent, so my edits can become an evaluation set for the resume agent."
     },

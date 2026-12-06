@@ -15,6 +15,7 @@ The two modes differ in what a bullet edit means:
 
 import io
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -294,13 +295,14 @@ def job_save(job_id):
 
     now = job_resumes.now()
     record["selection"] = selection
-    # The three About Me cards (strengths / personal / main) and which one is on the resume -
-    # kept so the user's edits to the versions not in use survive a reload.
-    if payload.get("about_style") in ("strengths", "personal", "main"):
+    # The About Me cards (ownership / growth / fixed, older drafts' strengths / personal, and main)
+    # and which one is on the resume - kept so edits to the versions not in use survive a reload.
+    style_ok = lambda k: isinstance(k, str) and re.fullmatch(r"[a-z_]{1,20}", k) is not None
+    if style_ok(payload.get("about_style")):
         record["about_style"] = payload["about_style"]
     if isinstance(payload.get("about_texts"), dict):
         record["about_texts"] = {k: v for k, v in payload["about_texts"].items()
-                                 if k in ("strengths", "personal", "main") and isinstance(v, str)}
+                                 if style_ok(k) and isinstance(v, str)}
     record["created_at"] = record["created_at"] or now
     record["updated_at"] = now
     if payload.get("approve"):

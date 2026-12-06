@@ -60,7 +60,7 @@
 
     <section>
       <h2>Education</h2>
-      <p>{{ r.education }}</p>
+      <p>{% for line in r.education.split('\n') %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
     </section>
 
     <section>

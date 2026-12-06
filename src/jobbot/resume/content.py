@@ -2,7 +2,8 @@
 
 `blocks.json` is the single source of approved resume content:
 - `fixed`: name, education, military, contact, languages - copied onto every resume unchanged;
-- `about_versions`: approved About Me texts (the main resume and drafts start from these);
+- `about_library`: approved About Me texts per job category - {"id", "for", "versions": {"ownership"
+  / "growth" / "fixed": text}}; the tailoring agent only picks one, the main editor offers them all;
 - `projects`: every project with its approved bullets, title and link;
 - `skill_pool`: every sidebar skill that may appear, grouped.
 
