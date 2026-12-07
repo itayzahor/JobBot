@@ -11,7 +11,8 @@ from datetime import date, datetime, timezone
 from flask import Flask, jsonify, redirect, render_template, request, url_for
 from markupsafe import Markup, escape
 
-from jobbot import config, db, gmail_suggestions, manual_jobs, pipeline, scrape_state
+from jobbot import config, db, gmail_suggestions, manual_jobs, paths, pipeline, scrape_state, skill_gaps
+from jobbot.resume import content as resume_content
 from jobbot.resume import web as resume_web
 
 app = Flask(__name__)
@@ -345,6 +346,34 @@ def notes(job_id):
     db.update_notes(conn, job_id, request.form.get("notes", ""))
     conn.close()
     return _redirect_back(default="processes")
+
+
+@app.route("/skills")
+def skills():
+    """Skills the jobs applied to ask for and the user lacks, ranked (skill_gaps.py)."""
+    pool = resume_content.load_blocks()["skill_pool"] if paths.RESUME_BLOCKS_PATH.exists() else []
+    conn = db.get_connection()
+    ranked = skill_gaps.ranking(conn, pool)
+    applications = conn.execute("SELECT COUNT(DISTINCT job_id) FROM skill_gaps").fetchone()[0]
+    conn.close()
+    by = lambda *statuses: [s for s in ranked if s["status"] in statuses]
+    undecided = by("")
+    return render_template(
+        "skills.html", applications=applications, statuses=skill_gaps.STATUSES,
+        open_sections=[("Learning", by("learning")), ("To learn", by("learn")),
+                       ("Not decided", [s for s in undecided if s["jobs"] > 1])],
+        closed_sections=[("Asked for only once", [s for s in undecided if s["jobs"] == 1]),
+                         ("Have it", by("have")), ("Ignored", by("ignore"))])
+
+
+@app.route("/skills/status", methods=["POST"])
+def skill_status():
+    name = request.form.get("name", "").strip()
+    if name:
+        conn = db.get_connection()
+        skill_gaps.set_status(conn, name, request.form.get("status", ""))
+        conn.close()
+    return redirect(url_for("skills"))
 
 
 def main(port: int = 5000) -> None:

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobBot - Skills</title>
+<style>
+  :root { --bg: #f4f5f7; --card: #ffffff; --border: #e5e7eb; --text: #1a1d23; --muted: #6b7280;
+          --accent: #4f46e5; --accent-soft: #eef2ff; --red: #dc2626;
+          --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06); }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg);
+         color: var(--text); max-width: 780px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 1rem; }
+  h1 { font-size: 1.4rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+  .count { color: var(--muted); font-size: 0.95rem; font-weight: 500; }
+  .nav { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; margin-bottom: 1.25rem; font-size: 0.9rem; }
+  .nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding-bottom: 0.3rem;
+           border-bottom: 2px solid transparent; }
+  .nav a:hover { color: var(--accent); }
+  .nav a.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .nav-count { display: inline-block; min-width: 1.3rem; padding: 0 0.35rem; border-radius: 999px;
+               background: var(--accent); color: #fff; font-size: 0.72rem; text-align: center; }
+  .hint { color: var(--muted); font-size: 0.88rem; line-height: 1.5; margin: 0 0 1rem; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+           box-shadow: var(--shadow); margin-bottom: 0.9rem; overflow: hidden; }
+  .panel h2, summary { font-size: 0.95rem; font-weight: 650; margin: 0; padding: 0.9rem 1.2rem; }
+  summary { cursor: pointer; color: var(--muted); }
+  .skill { display: flex; align-items: center; gap: 0.9rem; padding: 0.6rem 1.2rem; border-top: 1px solid var(--border); }
+  .points { flex: none; width: 2.8rem; text-align: center; font-weight: 700; font-size: 0.9rem; color: var(--accent);
+            background: var(--accent-soft); border-radius: 8px; padding: 0.25rem 0; }
+  .what { flex: 1; min-width: 0; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .detail { color: var(--muted); font-size: 0.82rem; margin-top: 0.1rem; }
+  .detail b { color: var(--red); font-weight: 600; }
+  form { margin: 0; flex: none; }
+  select { font: inherit; font-size: 0.82rem; padding: 0.3rem 0.4rem; border: 1px solid var(--border);
+           border-radius: 8px; background: #fff; color: var(--text); }
+  .saved { display: block; text-align: right; color: var(--muted); font-size: 0.75rem; }
+  .saved.err { color: var(--red); }
+  .empty { text-align: center; padding: 4rem 1rem; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <h1>JobBot</h1>
+    <span class="count">{{ applications }} application{{ '' if applications == 1 else 's' }} with a gap</span>
+  </header>
+
+  <nav class="nav">
+    <a href="{{ url_for('dashboard') }}">New</a>
+    <a href="{{ url_for('inbox') }}">Inbox{% if inbox_count %} <span class="nav-count">{{ inbox_count }}</span>{% endif %}</a>
+    <a href="{{ url_for('applied') }}">Applied</a>
+    <a href="{{ url_for('processes') }}">Processes</a>
+    <a href="{{ url_for('closed') }}">Closed</a>
+    <a href="{{ url_for('deleted') }}">Deleted</a>
+    <a href="{{ url_for('resume.main_page') }}">Resume</a>
+    <a href="{{ url_for('skills') }}" class="active">Skills</a>
+  </nav>
+
+  {% macro row(s) %}
+  <div class="skill">
+    <span class="points" title="Points">{{ '%g' % s.points }}</span>
+    <div class="what">
+      <div class="name">{{ s.name }}</div>
+      <div class="detail">
+        {%- if s.missing %}Missing in {{ s.missing }}{% if s.must %} (<b>{{ s.must }} must-have</b>){% endif %}{% endif -%}
+        {%- if s.missing and s.partial %} · {% endif -%}
+        {%- if s.partial %}Partly covered in {{ s.partial }}{% endif -%}
+      </div>
+    </div>
+    {% if s.in_pool %}<span class="detail">In your skill pool</span>
+    {% else %}
+    <form method="post" action="{{ url_for('skill_status') }}">
+      <input type="hidden" name="name" value="{{ s.name }}">
+      <select name="status" aria-label="Status of {{ s.name }}">
+        <option value="">Not decided</option>
+        {% for key, label in statuses.items() %}<option value="{{ key }}"{% if s.status == key %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <span class="saved" role="status"></span>
+      <noscript><button type="submit">Save</button></noscript>
+    </form>
+    {% endif %}
+  </div>
+  {% endmacro %}
+
+  {% if applications %}
+  <p class="hint">Skills the jobs you applied to ask for and you don't have yet. A missing must-have counts 3 points,
+    a missing nice-to-have 1, and a partial match half of that. Updated every time you apply to a job that has an AI draft.
+    Choices save right away; a skill moves to its section the next time you open this page.</p>
+
+  {% for title, skills in open_sections if skills %}
+  <section class="panel">
+    <h2>{{ title }} ({{ skills|length }})</h2>
+    {% for s in skills %}{{ row(s) }}{% endfor %}
+  </section>
+  {% endfor %}
+  {% for title, skills in closed_sections if skills %}
+  <details class="panel">
+    <summary>{{ title }} ({{ skills|length }})</summary>
+    {% for s in skills %}{{ row(s) }}{% endfor %}
+  </details>
+  {% endfor %}
+  {% else %}
+  <div class="empty"><p>No gaps yet. They're counted when you apply to a job that has an AI resume draft.</p></div>
+  {% endif %}
+  <script>
+    // Save in place: reloading after every choice would jump to the top and close the open section.
+    document.addEventListener("change", async e => {
+      const form = e.target.closest("form"); if (!form) return;
+      const note = form.querySelector(".saved");
+      let ok = false;
+      try { ok = (await fetch(form.action, { method: "POST", body: new FormData(form) })).ok; } catch (err) {}
+      note.textContent = ok ? "Saved" : "Not saved - try again";
+      note.classList.toggle("err", !ok);
+    });
+  </script>
+</body>
+</html>

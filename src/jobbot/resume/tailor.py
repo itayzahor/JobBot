@@ -40,7 +40,7 @@ from typing import Literal
 from google.genai import errors, types
 from pydantic import BaseModel, Field
 
-from jobbot import paths
+from jobbot import db, paths, skill_gaps
 from jobbot.filters import gemini_filter as gf
 from jobbot.resume import content, render
 
@@ -81,6 +81,7 @@ class Requirement(BaseModel):
     must_have: bool = Field(description="True if the posting requires it, False if it's a nice-to-have / advantage")
     match: Literal["have", "partial", "missing"]
     evidence: str = Field(description="Which project / skill in the profile shows it; empty if missing")
+    gaps: list[str] = Field(description="partial / missing only: short names of the learnable skills the candidate lacks here; otherwise empty")
 
 
 class ProjectPick(BaseModel):
@@ -125,8 +126,8 @@ SYSTEM_INSTRUCTION = """You tailor a candidate's one-page resume to a specific j
 You get, each in its own tag: <profile> (the truth about the candidate - only claim what it
 shows), <resume_blocks> (the approved projects with numbered bullets, the skills each used and
 which of those the candidate is comfortable using as fillers, and the skill pool),
-<about_categories> (the job categories the candidate has an approved About Me for), and
-<job_posting>.
+<about_categories> (the job categories the candidate has an approved About Me for),
+<known_skill_gaps> (names already used for missing skills), and <job_posting>.
 
 Work in this order:
 1. requirements: list the posting's real requirements (skills, technologies, kinds of experience,
@@ -140,6 +141,11 @@ Work in this order:
      "partial" - it is usually a hard screening filter, and the candidate needs to see that.
    - Evidence must respect the profile's skill levels: a language marked "built with AI" or
      "coursework" is never described as mastered or fluent.
+   - gaps: for partial / missing, the short common names of the skills the candidate lacks here
+     ("Docker", "AWS", "Embedded Systems"), at most 5. Only what one can study or practise: leave it
+     empty for years of experience, seniority, degrees, GPA, spoken languages, location, clearance,
+     soft skills and industry background. Never a skill in the SKILL POOL's skill groups. Reuse the exact name
+     from <known_skill_gaps> when it means the same thing.
 2. projects: choose exactly 2 projects (by id) that best prove the requirements. Rough guide,
    unless the posting clearly points elsewhere: AI engineer / AI solutions -> jobbot + scanmate;
    software engineer -> scanmate + jobbot (mobile roles: video_platform); data roles -> jobbot +
@@ -548,12 +554,16 @@ def draft_for_job(job: dict) -> dict:
              "model", "tokens"} - `selection` is valid (checked) and fits on one page.
     """
     blocks = content.load_blocks()
+    conn = db.get_connection()
+    known_gaps = skill_gaps.known_names(conn, blocks["skill_pool"])
+    conn.close()
     # Stable parts first, the job last. Each part is wrapped in a tag: the profile has its own
     # markdown headings, so heading-delimited sections would blur into each other.
     prompt = (
         f"<profile>\n{_profile_for_prompt()}\n</profile>\n\n"
         f"<resume_blocks>\n{_blocks_for_prompt(blocks)}\n</resume_blocks>\n\n"
         f"<about_categories>\n{_about_categories_for_prompt(blocks)}\n</about_categories>\n\n"
+        f"<known_skill_gaps>\n{', '.join(known_gaps) or '(none yet)'}\n</known_skill_gaps>\n\n"
         f"<job_posting>\nTitle: {job.get('title', '')}\nCompany: {job.get('company', '')}\n\n"
         f"{job.get('description') or '(no description)'}\n</job_posting>"
     )

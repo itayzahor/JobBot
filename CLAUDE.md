@@ -1014,6 +1014,19 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   JobBot and ScanMate were rewritten to 4 bullets each (old blocks/main in
   `data/resume/archive/2026-12-06/`); drafts again keep the wording they were made with.
 
+## Skill gaps (`src/jobbot/skill_gaps.py`, the Skills tab, built 2026-12-07)
+Which skills the jobs the user applies to ask for and the user lacks, ranked, to decide what to learn.
+- The tailoring draft's requirements also carry `gaps`: short names of the learnable skills behind
+  each partial / missing one, reusing `<known_skill_gaps>` so counts add up. No extra model call.
+- `db.mark_applied` copies them into the `skill_gaps` table (drafts are deleted with the job row;
+  these rows never are, and hold no company or title); `undo_applied` removes them. No draft, no count.
+- Points: missing must-have 3, missing nice-to-have 1, partial half. One count per application.
+  AWS / GCP / Azure / "cloud" count as one skill (`MERGED`).
+- The user marks each skill To learn / Learning / Have it / Ignore (`skills` table). A skill in the
+  resume's skill pool is "have" automatically; a course isn't. Nothing here changes a resume.
+- The ranking is personal (it lists gaps) - it stays in the DB, never in committed files.
+- `qa/test_skill_gaps.py` covers it.
+
 ## Personal website (`site/itayzahor/`) - a separate git repo inside this folder
 The user's personal site (TanStack Start + React, built with Lovable) was moved here on 2026-11-23
 so both projects can be worked on in one place. It is **its own git repo** with its own `.git`
