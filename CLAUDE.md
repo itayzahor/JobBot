@@ -882,6 +882,10 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   -> Data -> AI. Developer Tools always ends the skills; coursework first or last, as before. Inside
   a group: Java / Claude Code first, then what the posting asks for, then pool order - except
   Backend & Frontend: backend skills, then frontend, each side in the model's ranking.
+  `blocks.json` `general_skills` (Linux, Bash, PowerShell - university, no project) may appear unasked
+  on any resume, like a chosen project's fillers; they still show under Developer Tools.
+  A sixth group, Networking (TCP/IP, UDP, HTTP, DNS - basic, from the course), and "REST APIs" show
+  only when the posting asks; Networking sits just above Developer Tools.
   **Length limit:** the line over Languages may not be lower than the Military Service line
   (`render.py` refuses it, so Save does too; the fit badge shows it). Cut order: extras, role,
   related, asked; never core (GitHub is no longer core: Git is enough, GitHub shows only when the

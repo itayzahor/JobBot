@@ -5,6 +5,8 @@
 - `about_library`: approved About Me texts per job category - {"id", "for", "versions": {"ownership"
   / "growth" / "fixed": text}}; the tailoring agent only picks one, the main editor offers them all;
 - `projects`: every project with its approved bullets, title and link;
+- `general_skills`: skills that come from no project (Linux, Bash... from university) - the
+  tailoring agent may add them to any resume, like a chosen project's `fillers`;
 - `skill_pool`: every sidebar skill that may appear, grouped.
 
 A resume - the main one or a per-job one - is a *selection*:

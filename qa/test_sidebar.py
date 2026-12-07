@@ -31,11 +31,13 @@ FILLERS = ["LLM APIs", "Computer Vision", "Node.js", "Flask", "React Native", "M
 BLOCKS = {
     "fixed": {k: EXAMPLE[k] for k in ("name", "education", "military", "contact", "languages")},
     "projects": [{"id": "demo", "title": "Demo – x", "bullets": ["A bullet."] * 6, "skills": FILLERS, "fillers": FILLERS}],
+    "general_skills": ["Linux"],
     "skill_pool": [
         {"group": "AI & Machine Learning", "items": ["LLM APIs", "Computer Vision"]},
         {"group": "Programming", "items": ["Java", "Python", "JavaScript", "SQL"]},
         {"group": "Backend & Frontend", "items": ["Node.js", "FastAPI", "Flask", "React", "React Native"]},
         {"group": "Data", "items": ["MySQL", "SQLite"]},
+        {"group": "Networking", "items": ["TCP/IP", "UDP"]},
         {"group": "Developer Tools", "items": ["Claude Code", "Git", "GitHub", "Linux"]},
         {"group": "Relevant Coursework", "items": ["Algorithms", "Operating Systems"]}],
 }
@@ -84,6 +86,12 @@ def main():
     check("Java first, then what's asked, then pool order",
           items(PROG, groups=[("x", [("SQL", "asked")])]) == ["Java", "SQL", "Python", "JavaScript"])
     check("Claude Code leads Developer Tools", items(TOOLS, groups=[tools_first]) == ["Claude Code", "Linux", "Git"])
+    check("a general skill can fill space though no project has it; another such skill can't",
+          items(TOOLS, extras=["Linux", "GitHub"]) == ["Claude Code", "Git", "Linux"])
+    net = [("x", [("TCP/IP", "asked")])]
+    check("Networking: only when asked, alone is fine, just above Developer Tools",
+          order(groups=net)[-2:] == ["Networking", TOOLS]
+          and "Networking" not in order(groups=[("x", [("TCP/IP", "role")])], extras=["UDP"]))
     github = [("x", [("GitHub", "asked")])]
     check("GitHub only when the posting names it",
           "GitHub" in items(TOOLS, groups=github, description="CI on GitHub Actions")

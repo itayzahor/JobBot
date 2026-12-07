@@ -156,13 +156,16 @@ Work in this order:
    each item a layer:
    - "asked": the posting names it (or plainly the same thing). because = the posting's words.
    - "related": a close substitute for something the posting asks for that the candidate lacks or
-     that the posting names more broadly (Kotlin -> Java, PostgreSQL -> MySQL, "REST APIs" ->
-     FastAPI). because = the posting's words it answers.
+     that the posting names more broadly (Kotlin -> Java, PostgreSQL -> MySQL, "networking
+     protocols" -> TCP/IP). because = the posting's words it answers.
    - "core": Java, Python, SQL, Git, Claude Code - always included, whatever the job.
      Nothing else is core. One the posting names is "asked", not "core".
      GitHub only when the posting names GitHub itself.
+   Networking items only when the posting asks for networking knowledge: the protocols it names
+   ("TCP/UDP" -> TCP/IP and UDP), or just TCP/IP when it only says networking in general. The
+   candidate knows them from a course (basic) - never a substitute for one not in the pool (BGP...).
    - "role": typical for this kind of role even though the posting doesn't name it (e.g. React for
-     a full-stack role). Only skills from the chosen projects' "fillers" lists. At most 3 in
+     a full-stack role). Only skills from the chosen projects' "fillers" lists or GENERAL SKILLS. At most 3 in
      total; because = why. Leave everything else out - e.g. don't
      list several databases or front-end frameworks the posting gives no reason for.
    Also add a group named exactly "Relevant Coursework" with 2-4 courses from that pool group, the
@@ -173,8 +176,8 @@ Work in this order:
    (code puts the backend ones above the frontend ones, keeping your order on each side); and list Relevant Coursework first when the courses are among the strongest
    evidence for this job, otherwise last.
    extras: then rank up to 10 MORE skills (not already used), most relevant to this kind of job
-   first, layer "extra", because = what they show. ONLY skills in the "fillers" lists of the 2
-   projects you chose - the ones the candidate is comfortable talking about from a project on this
+   first, layer "extra", because = what they show. ONLY skills in GENERAL SKILLS (no project
+   needed; when they fit this kind of job) or in the "fillers" lists of the 2 projects you chose - the ones the candidate is comfortable talking about from a project on this
    resume. Their other skills appear only when the posting asks for them. Code adds them to fill
    leftover sidebar space and cuts them first, so a job that asks for little still gets a full
    sidebar.
@@ -228,6 +231,9 @@ def _blocks_for_prompt(blocks: dict) -> str:
         if p.get("skills"):
             lines.append(f"    skills this project used: {', '.join(p['skills'])}")
             lines.append(f"    fillers (comfortable talking about): {', '.join(p.get('fillers', [])) or 'none'}")
+    if blocks.get("general_skills"):
+        lines.append("\nGENERAL SKILLS (used a lot at university, not from a project; fit any resume): "
+                     + ", ".join(blocks["general_skills"]))
     lines.append("\nSKILL POOL (group: items):")
     lines += [f"- {g['group']}: {', '.join(g['items'])}" for g in blocks["skill_pool"]]
     return "\n".join(lines)
@@ -322,9 +328,10 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
     pool_group = {item: g["group"] for g in blocks["skill_pool"] for item in g["items"]}
     # Unescape Markdown first: scraped descriptions write C# as "C\#", which would read as plain C.
     # Fillers: per project, the skills the user is comfortable talking about (blocks.json
-    # "fillers") - only from the projects on this resume. Any other skill needs the posting to ask
+    # "fillers") - only from the projects on this resume - plus "general_skills", which come from
+    # no project (Linux, Bash... from university) and fit any resume. Any other skill needs the posting to ask
     # for it (asked/related); "role" and "extra" items must be fillers.
-    fillers = {s for c in chosen for s in projects[c["id"]].get("fillers", [])}
+    fillers = {s for c in chosen for s in projects[c["id"]].get("fillers", [])} | set(blocks.get("general_skills", []))
     names_c = bool(_C_RE.search(f"{job.get('title', '')}\n{job.get('description', '')}".replace("\\", "")))
     names_github = bool(_GITHUB_RE.search(f"{job.get('title', '')} {job.get('description', '')}"))
     # The model's grouping is ignored: every skill goes to its pool group, and code orders the groups.
@@ -456,7 +463,7 @@ def _pick_about(category: str, independence_asked: list[str], blocks: dict,
 
 
 # A one-item group is allowed for these; any other lone item gets company from its own pool group
-# (fillers of the projects on this resume).
+# (fillers of the projects on this resume, or general skills).
 _LONE_OK = (COURSEWORK_GROUP,)
 
 
