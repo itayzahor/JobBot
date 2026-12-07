@@ -872,6 +872,20 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   version the draft offers (Ownership / Growth, or one "For this kind of job"; drafts from before
   2026-12-07 show Strengths / Personal) plus Main resume - each editable, "Use this" puts one on
   the resume; the chosen style and all texts are saved with the job (`about_style`, `about_texts`).
+- **Sidebar structure and length (2026-12-07)** - replaces the group names, group order, "cut from
+  the last group" and lone-group rules in the next bullets. Five fixed skill groups (the pool groups in
+  `blocks.json`): AI & Machine Learning, Programming, Backend & Frontend, Data, Developer Tools
+  (Claude Code first; also Copilot, ChatGPT, Git, Linux, Bash...). Code puts every skill in its pool
+  group and orders the groups (`tailor._group_order`): AI first for AI / ML jobs and any job whose
+  posting emphasizes AI (`ai_emphasis`: the model quotes it, a passing mention doesn't count); data
+  jobs Programming -> Data -> AI -> Backend & Frontend; the rest Programming -> Backend & Frontend
+  -> Data -> AI. Developer Tools always ends the skills; coursework first or last, as before. Inside
+  a group: Java / Claude Code first, then what the posting asks for, then pool order - except
+  Backend & Frontend: backend skills, then frontend, each side in the model's ranking.
+  **Length limit:** the line over Languages may not be lower than the Military Service line
+  (`render.py` refuses it, so Save does too; the fit badge shows it). Cut order: extras, role,
+  related, asked; never core (GitHub is no longer core: Git is enough, GitHub shows only when the
+  posting names it - user, 2026-12-07). A heading costs about 2 skills of space. `qa/test_sidebar.py` covers it.
 - **Sidebar = justified items only** (user caught JavaScript/TypeScript/three databases kept on
   every draft - a prompt target "about as long as the main resume's" made the model pad with the
   main sidebar). No length target now; each item carries a `layer`: asked (posting names it),
@@ -1123,8 +1137,6 @@ inside `site/itayzahor/`, never from the JobBot root.
     dropped) on 2026-11-29, force-pushed with the user's OK.
 
 ## To do
-- **URGENT - the order of items in the resume sidebar** (user, 2026-12-07). The right order is
-  still to be decided with the user.
 - **Resume tailoring feedback step** (user, 2026-12-01): learn from what the user changes. Every
   AI draft is stored (`<id>.draft.json`) next to the version the user approved, with
   `main_at_start` - compare them (About Me rewritten? projects swapped? bullets/skills added or

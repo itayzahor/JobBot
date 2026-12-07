@@ -248,7 +248,9 @@ const SAVED = {{ selection|tojson }};
 const PROJECTS = Object.fromEntries(BLOCKS.projects.map(p => [p.id, p]));
 let POOL = BLOCKS.skill_pool;
 // Sidebar group names that differ from their pool group's name.
-const GROUP_ALIASES = { "Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming", "Testing": "Development Tools" };
+const GROUP_ALIASES = { "Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming",
+  "Backend": "Backend & Frontend", "Frontend": "Backend & Frontend", "Testing": "Developer Tools",
+  "Development Tools": "Developer Tools", "AI-Assisted Development": "Developer Tools" };
 const poolGroupFor = name => { const n = (name || "").trim(); return POOL.find(g => g.group === n || g.group === GROUP_ALIASES[n]); };
 const MODE = {{ mode|tojson }};          // "main" or "job"
 const MAIN = {{ main|tojson }};          // the current main resume - what a job resume is compared to
@@ -664,7 +666,8 @@ async function updatePreview() {
   if (!data.html) setFit(null);
   markDirty();
 }
-// Same measurement as render.py: how far each column ends above the page bottom.
+// Same measurements as render.py: how far the main column ends above the page bottom, and how far
+// the line over Languages is above the Military Service line (the sidebar's limit).
 frame.addEventListener("load", async () => {
   const doc = frame.contentDocument; if (!doc || !doc.querySelector(".page")) return;
   await doc.fonts.ready;
@@ -673,14 +676,19 @@ frame.addEventListener("load", async () => {
   const px = 96 / 25.4;
   const about = doc.getElementById("about");
   const aboutLines = about ? Math.round(about.getBoundingClientRect().height / parseFloat(getComputedStyle(about).lineHeight)) : 0;
-  setFit(Math.min((pageBottom - last("main")) / px, (pageBottom - last("sidebar")) / px), aboutLines);
+  const top = id => doc.getElementById(id).getBoundingClientRect().top;
+  setFit((pageBottom - last("main")) / px, aboutLines, (top("military") - top("languages")) / px);
 });
 const MAX_ABOUT_LINES = 4;  // same limit render.py enforces on Save
-function setFit(freeMm, aboutLines = 0) {
+const LINE_TOLERANCE_MM = 0.3;  // same as render.py
+function setFit(freeMm, aboutLines = 0, sidebarMm = 0) {
   const el = document.getElementById("fit");
   if (freeMm === null) { el.textContent = ""; el.className = "fit"; return; }
   if (aboutLines > MAX_ABOUT_LINES) {
     el.textContent = `About Me is ${aboutLines} lines - max ${MAX_ABOUT_LINES}`; el.className = "fit bad"; return;
+  }
+  if (freeMm >= 0 && sidebarMm < -LINE_TOLERANCE_MM) {
+    el.textContent = `Sidebar is ${(-sidebarMm).toFixed(1)} mm past the Military Service line`; el.className = "fit bad"; return;
   }
   el.textContent = freeMm >= 0 ? `Fits on one page · ${freeMm.toFixed(1)} mm free · About Me ${aboutLines}/${MAX_ABOUT_LINES} lines`
     : `Too long by ${(-freeMm).toFixed(1)} mm`;

@@ -20,7 +20,9 @@ Same split as the job filter (where `fit` is derived in code, never asked of the
   - project order: jobbot first for AI engineer jobs and AI-focused solutions jobs, scanmate first
     otherwise when chosen (a recruiter's review: lead with ScanMate for general software roles);
   - page fit: render, and while it overflows, drop the lowest-ranked bullet from the project with
-    the most bullets left, or the last sidebar skill, and render again.
+    the most bullets left, or the least relevant sidebar skill, and render again. The sidebar's
+    limit is the Military Service line (render.py), not the page bottom;
+  - sidebar structure: fixed groups, and a fixed group order per kind of job.
 
 The model sees only the verified parts of the profile - "Pending review" (unverified facts) and
 the private interview stories are cut out before the call.
@@ -46,12 +48,21 @@ from jobbot.resume import content, render
 MODEL = "gemini-3.8-flash"
 MAX_PROJECTS = 2
 # Always on the sidebar, whatever the job: the user's interview language, main building language,
-# SQL, Git/GitHub and Claude Code (the user: "the most important tool in the industry"). Python
+# SQL, Git and Claude Code (the user: "the most important tool in the industry"). Python
 # enforces them; _fit() never drops them.
-CORE_SKILLS = ("Java", "Python", "SQL", "Git", "GitHub", "Claude Code")
+CORE_SKILLS = ("Java", "Python", "SQL", "Git", "Claude Code")
 MAX_EXTRAS = 10  # extras fill leftover sidebar space; _fit() trims them from the least relevant end
 MAX_ROLE_SKILLS = 3          # "typical for this role, not named in the posting" - kept few
 COURSEWORK_GROUP = "Relevant Coursework"
+# Sidebar structure (user, 2026-12-07): fixed groups - the pool groups in blocks.json - in a fixed
+# order per kind of job. Developer Tools always ends the skills; see _group_order / _order_sidebar.
+AI_GROUP, WEB_GROUP, TOOLS_GROUP = "AI & Machine Learning", "Backend & Frontend", "Developer Tools"
+AI_ORDER = (AI_GROUP, "Programming", WEB_GROUP, "Data", TOOLS_GROUP)
+DATA_ORDER = ("Programming", "Data", AI_GROUP, WEB_GROUP, TOOLS_GROUP)
+DEFAULT_ORDER = ("Programming", WEB_GROUP, "Data", AI_GROUP, TOOLS_GROUP)
+FIRST_ITEMS = ("Java", "Claude Code")  # always first in their group (Java: the interview language)
+# The frontend / mobile side of Backend & Frontend; everything else in that group counts as backend.
+FRONTEND_SKILLS = ("React", "React Native", "HTML/CSS", "Streamlit", "Android (Java)", "MVVM", "Room", "Retrofit")
 MAX_COURSES = 4
 # Profile parts the model never gets:
 # - unverified / private: Pending review, Interview stories, Personal;
@@ -102,6 +113,7 @@ class TailoredDraft(BaseModel):
     skills: list[SkillGroup]
     about_category: str = Field(description="The About Me category id from <about_categories>")
     ai_focused: bool = Field(description="True if the job's core work is building with AI / LLMs")
+    ai_emphasis: list[str] = Field(description="The posting's words that make AI a real emphasis of this role, each quoted briefly; empty if AI is absent or only mentioned in passing")
     independence_asked: list[str] = Field(description="The posting's words asking for independence / ownership, each quoted briefly; empty if none")
     about_why: str = Field(description="One short sentence: why this About Me category")
     rewordings: list[Reword] = Field(description="Usually empty - see the instructions")
@@ -146,8 +158,9 @@ Work in this order:
    - "related": a close substitute for something the posting asks for that the candidate lacks or
      that the posting names more broadly (Kotlin -> Java, PostgreSQL -> MySQL, "REST APIs" ->
      FastAPI). because = the posting's words it answers.
-   - "core": Java, Python, SQL, Git, GitHub, Claude Code - always included, whatever the job.
-     Nothing else is core.
+   - "core": Java, Python, SQL, Git, Claude Code - always included, whatever the job.
+     Nothing else is core. One the posting names is "asked", not "core".
+     GitHub only when the posting names GitHub itself.
    - "role": typical for this kind of role even though the posting doesn't name it (e.g. React for
      a full-stack role). Only skills from the chosen projects' "fillers" lists. At most 3 in
      total; because = why. Leave everything else out - e.g. don't
@@ -155,19 +168,17 @@ Work in this order:
    Also add a group named exactly "Relevant Coursework" with 2-4 courses from that pool group, the
    ones most relevant to this job (e.g. cyber -> Secure Programming, Computer Networks; AI ->
    Machine Learning, Artificial Intelligence). Courses go only in that group.
-   Order ALL groups - including Relevant Coursework, AI-Assisted Development and Development Tools -
-   from most to least relevant to THIS job; the least relevant group is cut first if space runs
-   out. Relevant Coursework is never in the middle: put it first when the courses are among the
-   strongest evidence for this job, otherwise last.
+   Use the pool's groups; code decides their order and, in most of them, the order of the items.
+   Your say in the order: in Backend & Frontend, list the skills most important for this job first
+   (code puts the backend ones above the frontend ones, keeping your order on each side); and list Relevant Coursework first when the courses are among the strongest
+   evidence for this job, otherwise last.
    extras: then rank up to 10 MORE skills (not already used), most relevant to this kind of job
    first, layer "extra", because = what they show. ONLY skills in the "fillers" lists of the 2
    projects you chose - the ones the candidate is comfortable talking about from a project on this
    resume. Their other skills appear only when the posting asks for them. Code adds them to fill
    leftover sidebar space and cuts them first, so a job that asks for little still gets a full
    sidebar.
-   Prefer fewer, fuller groups: avoid a group with a single item (Claude Code alone under
-   AI-Assisted Development is fine). Never invent combined group names - use the pool's group
-   names. Never name the programming-language group "Languages". Never add a skill the candidate
+   Never add a skill the candidate
    lacks, even if the posting requires it - that belongs in requirements as "missing".
 4. About Me: you do NOT write it - the candidate has approved texts per job category.
    - about_category: the id from <about_categories> that matches the job's day-to-day work best.
@@ -175,6 +186,10 @@ Work in this order:
      "software_engineer". When nothing fits, "software_engineer".
    - ai_focused: true if the job's core work is building with AI / LLMs (an AI solutions engineer,
      an FDE deploying AI agents), false if AI is only mentioned in passing.
+   - ai_emphasis: quote the posting's words that make AI a real emphasis of THIS role: building AI /
+     LLM / ML features, or working AI-first as a clear, repeated theme. Leave it empty when AI only
+     appears in passing: the company's product blurb, one line about using AI coding tools, or a
+     single nice-to-have.
    - independence_asked: quote the posting's words that ask for working independently or owning
      work ("work independently", "self-starter", "high ownership", "autonomous", "take end-to-end
      ownership"). Teamwork or communication words alone don't count. Empty if none.
@@ -257,6 +272,8 @@ def _call_model(prompt: str, schema=None, system: str | None = None):
 
 
 _C_RE = re.compile(r"(?<![\w+#.])C(?![\w+#-])")  # the language C, not C++ / C# / "C-level"
+# GitHub itself, not "GitHub Copilot" or a github.com link.
+_GITHUB_RE = re.compile(r"github(?!\s+copilot|\.com|\.io)", re.I)
 FALLBACK_ABOUT_CATEGORY = "software_engineer"
 _ABOUT_LABELS = {"fixed": "For this kind of job"}  # card titles the editor shows
 
@@ -309,60 +326,45 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
     # for it (asked/related); "role" and "extra" items must be fillers.
     fillers = {s for c in chosen for s in projects[c["id"]].get("fillers", [])}
     names_c = bool(_C_RE.search(f"{job.get('title', '')}\n{job.get('description', '')}".replace("\\", "")))
-    skills, used, picked_courses, role_count = [], set(), [], 0
-    for g in draft.skills:
-        name = g.group.strip()
-        if name.lower() in ("languages", "language"):
-            name = "Programming"
-        items = []
-        for it in g.items:
-            item = it.name
-            if item not in pool:
-                notes.append(f"Dropped '{item}' from the sidebar - not in your skill pool")
-            elif item in used:
-                continue
-            elif item in courses:  # courses live only in the coursework group (collected below)
-                if len(picked_courses) < MAX_COURSES:
-                    picked_courses.append(item)
-                    reasons[item] = {"layer": it.layer if it.layer != "core" else "role", "because": it.because}
-                used.add(item)
-            elif item == "C" and not names_c:
-                notes.append("Dropped 'C' from the sidebar - the job doesn't ask for C")
-            elif it.layer == "core" and item not in CORE_SKILLS:
-                notes.append(f"Dropped '{item}' - the posting gives no reason for it")
-            elif it.layer == "role" and item not in fillers and item not in CORE_SKILLS:
-                notes.append(f"Dropped '{item}' - the posting doesn't ask for it, and it's an only-if-asked skill")
-            elif it.layer == "role" and role_count >= MAX_ROLE_SKILLS:
-                notes.append(f"Dropped '{item}' - already {MAX_ROLE_SKILLS} skills the posting doesn't name")
-            else:
-                role_count += it.layer == "role"
-                items.append(item)
-                used.add(item)
-                reasons[item] = {"layer": "core" if item in CORE_SKILLS else it.layer, "because": it.because}
-        if name == COURSEWORK_GROUP:
-            skills.append({"group": COURSEWORK_GROUP, "items": None})  # placeholder keeps its position
-        elif items:
-            skills.append({"group": name, "items": items})
-    # Courses: one group, at the position the model gave it (or last if it forgot the group).
-    if picked_courses:
-        slot = next((g for g in skills if g["group"] == COURSEWORK_GROUP), None)
-        if slot is None:
-            skills.append(slot := {"group": COURSEWORK_GROUP, "items": None})
-        slot["items"] = picked_courses
-    skills = [g for g in skills if g["items"]]
-    # Core skills are always on the sidebar - add any the model left out, into their usual group.
-    for item in CORE_SKILLS:
-        if item in used or item not in pool:
-            continue
-        target = next((g for g in skills if g["group"] == pool_group[item]), None)
-        if target is None:
-            target = {"group": pool_group[item], "items": []}
-            skills.append(target)
-        target["items"].append(item)
-        reasons[item] = {"layer": "core", "because": ""}
+    names_github = bool(_GITHUB_RE.search(f"{job.get('title', '')} {job.get('description', '')}"))
+    # The model's grouping is ignored: every skill goes to its pool group, and code orders the groups.
+    grouped, used, wanted, role_count = {}, set(), set(), 0
+
+    def place(item: str, layer: str, because: str) -> None:
+        grouped.setdefault(pool_group[item], []).append(item)
         used.add(item)
-    # Extras: fill leftover space, most relevant first. Each joins its usual group (or a new group
-    # at the end); _fit() removes them, least relevant first, before touching anything else.
+        reasons[item] = {"layer": layer, "because": because}
+
+    for it in (it for g in draft.skills for it in g.items):
+        item = it.name
+        if item not in pool:
+            notes.append(f"Dropped '{item}' from the sidebar - not in your skill pool")
+        elif item in used:
+            continue
+        elif item in courses:
+            if len(grouped.get(COURSEWORK_GROUP, [])) < MAX_COURSES:
+                place(item, it.layer if it.layer != "core" else "role", it.because)
+        elif item == "C" and not names_c:
+            notes.append("Dropped 'C' from the sidebar - the job doesn't ask for C")
+        elif item == "GitHub" and not names_github:
+            continue  # Git is enough (user, 2026-12-07)
+        elif it.layer == "core" and item not in CORE_SKILLS:
+            notes.append(f"Dropped '{item}' - the posting gives no reason for it")
+        elif it.layer == "role" and item not in fillers and item not in CORE_SKILLS:
+            notes.append(f"Dropped '{item}' - the posting doesn't ask for it, and it's an only-if-asked skill")
+        elif it.layer == "role" and role_count >= MAX_ROLE_SKILLS:
+            notes.append(f"Dropped '{item}' - already {MAX_ROLE_SKILLS} skills the posting doesn't name")
+        else:
+            role_count += it.layer == "role"
+            if it.layer in ("asked", "related"):
+                wanted.add(item)
+            place(item, "core" if item in CORE_SKILLS else it.layer, it.because)
+    # Core skills are always on the sidebar - add any the model left out.
+    for item in CORE_SKILLS:
+        if item not in used and item in pool:
+            place(item, "core", "")
+    # Extras: fill leftover space, most relevant first. _fit() removes them, least relevant first,
+    # before touching anything else.
     extras_added = []
     for it in draft.extras[:MAX_EXTRAS]:
         item = it.name
@@ -370,39 +372,60 @@ def _to_selection(draft: TailoredDraft, blocks: dict, job: dict, notes: list[str
             continue
         if item not in fillers:
             continue
-        target = next((g for g in skills if g["group"] == pool_group[item]), None)
-        if target is None:
-            target = {"group": pool_group[item], "items": []}
-            skills.append(target)
-        target["items"].append(item)
-        used.add(item)
+        place(item, "extra", it.because)
         extras_added.append(item)
-        reasons[item] = {"layer": "extra", "because": it.because}
+    skills = [{"group": g, "items": items} for g, items in grouped.items()]
     extras_set = set(extras_added)
     _fix_lonely_groups(skills, blocks, fillers, extras_set, reasons)
     extras_added += [i for i in extras_set if i not in extras_added]  # top-ups are trimmed first too
     reasons["_extras_order"] = extras_added
-    _place_coursework(skills)
-    for g in skills:
-        if "Java" in g["items"]:  # the user's interview language - always the first one listed
-            g["items"].remove("Java")
-            g["items"].insert(0, "Java")
+    courses_first = bool(draft.skills) and draft.skills[0].group.strip() == COURSEWORK_GROUP
+    skills = _order_sidebar(skills, blocks, _group_order(draft), wanted, courses_first)
 
     return {"about": "", "projects": chosen, "skills": skills}, drop_order  # about: _pick_about()
 
 
-def _place_coursework(skills: list[dict]) -> None:
-    """Relevant Coursework reads oddly between skill groups (user, 2026-11-30): it goes first or
-    last - last being just above the template's Languages section. Whichever end is nearer the
-    position the model ranked it at; a tie goes last."""
-    idx = next((i for i, g in enumerate(skills) if g["group"] == COURSEWORK_GROUP), None)
-    if idx is None or idx in (0, len(skills) - 1):
-        return
-    group = skills.pop(idx)
-    if idx < len(skills) - idx:
-        skills.insert(0, group)
-    else:
-        skills.append(group)
+def _group_order(draft: TailoredDraft) -> tuple[str, ...]:
+    """Sidebar group order for this job. Data jobs have their own; AI leads for AI / ML jobs and for
+    any other job whose posting emphasizes AI (user, 2026-12-07)."""
+    if draft.about_category == "data":
+        return DATA_ORDER
+    if draft.about_category in ("ai_engineer", "ml_cv") or draft.ai_focused or draft.ai_emphasis:
+        return AI_ORDER
+    return DEFAULT_ORDER
+
+
+def _order_sidebar(skills: list[dict], blocks: dict, order: tuple[str, ...], wanted: set[str],
+                   courses_first: bool) -> list[dict]:
+    """Groups in `order` (one the user added goes just above Developer Tools), Relevant Coursework
+    first or last. Items: the group's FIRST_ITEMS, then what the posting asks for (`wanted`), then
+    pool order. Backend & Frontend instead lists the backend skills, then the frontend ones, each
+    side in the model's ranking (user, 2026-12-07)."""
+    def group_key(g: dict) -> float:
+        if g["group"] == COURSEWORK_GROUP:
+            return -1 if courses_first else len(order)
+        return order.index(g["group"]) if g["group"] in order else len(order) - 1.5
+
+    pool_index = {i: n for n, i in enumerate(i for g in blocks["skill_pool"] for i in g["items"])}
+    for g in skills:
+        if g["group"] == WEB_GROUP:
+            g["items"].sort(key=lambda i: i in FRONTEND_SKILLS)  # stable: keeps the model's order
+        elif g["group"] != COURSEWORK_GROUP:  # courses keep the model's ranking
+            g["items"].sort(key=lambda i: (i not in FIRST_ITEMS, i not in wanted, pool_index[i]))
+    return sorted(skills, key=group_key)
+
+
+def _sidebar_victim(skills: list[dict], drop_extras: list[str], layers: dict) -> tuple[dict, str] | None:
+    """What to cut next from a sidebar that's too long: (group, item). Least relevant extra first,
+    then role, related and finally asked items (the lowest on the sidebar first); never a core skill."""
+    where = {i: g for g in skills for i in g["items"]}
+    extra = next((i for i in reversed(drop_extras) if i in where), None)
+    if extra:
+        return where[extra], extra
+    cut_order = ("role", "related", "asked")
+    rank = lambda i: cut_order.index(layers[i]["layer"]) if layers[i]["layer"] in cut_order else 0
+    item = min((i for i in reversed(where) if i not in CORE_SKILLS), key=rank, default=None)
+    return (where[item], item) if item else None
 
 
 def _about_categories_for_prompt(blocks: dict) -> str:
@@ -433,8 +456,8 @@ def _pick_about(category: str, independence_asked: list[str], blocks: dict,
 
 
 # A one-item group is allowed for these; any other lone item gets company from its own pool group
-# (fillers of the projects on this resume) - groups are never merged under joined titles (user preference).
-_LONE_OK = ("AI-Assisted Development", COURSEWORK_GROUP)
+# (fillers of the projects on this resume).
+_LONE_OK = (COURSEWORK_GROUP,)
 
 
 def _fix_lonely_groups(skills: list[dict], blocks: dict, fillers: set[str], extras: set[str],
@@ -475,10 +498,11 @@ def _rewordings(draft: TailoredDraft, blocks: dict) -> list[dict]:
     return out
 
 
-def _fit(selection: dict, drop_order: dict, blocks: dict, notes: list[str], drop_extras: list[str] = ()) -> dict:
+def _fit(selection: dict, drop_order: dict, blocks: dict, notes: list[str], drop_extras: list[str],
+         layers: dict) -> dict:
     """Drop the least relevant content until the page fits: the lowest-ranked bullet of the
-    project with the most bullets left (the others keep their story order), or the last non-core
-    item of the least relevant (last) sidebar group."""
+    project with the most bullets left (the others keep their story order), or the least relevant
+    sidebar item (_sidebar_victim; `layers` = the reasons dict)."""
     titles = {p["id"]: p["title"].split(" – ")[0] for p in blocks["projects"]}
     with tempfile.TemporaryDirectory() as tmp:
         pdf = Path(tmp) / "draft.pdf"
@@ -488,22 +512,16 @@ def _fit(selection: dict, drop_order: dict, blocks: dict, notes: list[str], drop
                 return selection
             except render.ResumeCheckError as e:
                 msg = str(e)
-            if "sidebar overflows" in msg:
-                # Least relevant extra first; then the last (least relevant) group; never a core skill.
-                extras = [i for i in reversed(drop_extras) if any(i in g["items"] for g in selection["skills"])]
-                if extras:
-                    victim = next((g, extras[0]) for g in selection["skills"] if extras[0] in g["items"])
-                else:
-                    victim = next(((g, i) for g in reversed(selection["skills"]) for i in reversed(g["items"])
-                                   if i not in CORE_SKILLS), None)
+            if "sidebar goes" in msg:
+                victim = _sidebar_victim(selection["skills"], drop_extras, layers)
                 if victim is None:
-                    raise RuntimeError("The sidebar doesn't fit even with only the core skills")
+                    raise RuntimeError("The sidebar doesn't fit above the Military Service line even with only the core skills")
                 group, dropped = victim
                 group["items"].remove(dropped)
                 if not group["items"]:
                     selection["skills"].remove(group)
                 if dropped not in drop_extras:  # trimming extras is the plan, not news
-                    notes.append(f"Dropped '{dropped}' from the sidebar to fit the page")
+                    notes.append(f"Dropped '{dropped}' from the sidebar to stay above the Military Service line")
             elif "main column overflows" in msg or "links missing" in msg:
                 fullest = max(selection["projects"], key=lambda p: len(p["bullets"]))
                 if len(fullest["bullets"]) <= 1:
@@ -542,7 +560,8 @@ def draft_for_job(job: dict) -> dict:
     check = content.check(selection, blocks)
     if not check.ok:
         raise RuntimeError("The draft broke a resume rule: " + "; ".join(check.errors))
-    selection = _fit(selection, drop_order, blocks, notes, skill_reasons.pop("_extras_order", []))
+    selection = _fit(selection, drop_order, blocks, notes, skill_reasons.pop("_extras_order", []),
+                     skill_reasons)
     extras = {k for k, v in skill_reasons.items() if isinstance(v, dict) and v.get("layer") == "extra"}
     # Trimming can leave a one-item group: now only drop lone extras (adding could overflow again).
     _fix_lonely_groups(selection["skills"], blocks, set(), extras, may_add=False)
@@ -556,6 +575,7 @@ def draft_for_job(job: dict) -> dict:
         "project_reasons": {p.id: f"{titles.get(p.id, p.id)}: {p.why}" for p in draft.projects
                             if p.id in {c['id'] for c in selection['projects']}},
         "about_why": draft.about_why,
+        "ai_emphasis": draft.ai_emphasis,  # why the AI group leads the sidebar, if it does
         "about_options": about_options,
         "rewordings": _rewordings(draft, blocks),
         "skill_reasons": skill_reasons,

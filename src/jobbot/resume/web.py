@@ -149,7 +149,8 @@ def preview():
 
 # Sidebar group names that differ from their pool group's name (same map as the editor's).
 _GROUP_ALIASES = {"Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming",
-                  "Testing": "Development Tools"}
+                  "Backend": "Backend & Frontend", "Frontend": "Backend & Frontend", "Testing": "Developer Tools",
+                  "Development Tools": "Developer Tools", "AI-Assisted Development": "Developer Tools"}
 
 
 @bp.route("/resume/pool/add", methods=["POST"])

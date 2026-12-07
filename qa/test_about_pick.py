@@ -37,8 +37,7 @@ BLOCKS = {
         {"id": "cancer_atlas", "title": "Cancer Atlas – x", "bullets": ["c1"], "skills": [], "fillers": []},
     ],
     "skill_pool": [{"group": "Programming", "items": ["Java", "Python", "SQL"]},
-                   {"group": "Development Tools", "items": ["Git", "GitHub"]},
-                   {"group": "AI-Assisted Development", "items": ["Claude Code"]}],
+                   {"group": "Developer Tools", "items": ["Claude Code", "Git", "GitHub"]}],
 }
 
 
@@ -51,7 +50,7 @@ def pick(category, asked):
 def draft(category, project_ids, ai_focused=False):
     return tailor.TailoredDraft(
         requirements=[], skills=[], extras=[], rewordings=[], about_why="",
-        about_category=category, ai_focused=ai_focused, independence_asked=[],
+        about_category=category, ai_focused=ai_focused, ai_emphasis=[], independence_asked=[],
         projects=[tailor.ProjectPick(id=p, bullets=[1], why="") for p in project_ids])
 
 
