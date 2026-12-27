@@ -117,6 +117,38 @@ def main() -> None:
     add_email(conn, "a2", "2026-10-30", "rejection", match="ambiguous", job_ids=[stark_new, stark_old])
     check(card_for(conn, f"job:{stark_new}").action == "close", "a second ambiguous rejection targets the next open one")
 
+    print("A wrong guess, undone by a later interview:")
+    # stark_old was closed by the guessed rejection a1; stark_new by a2. Start over with two fresh jobs.
+    wonka_a = add_job(conn, "Wonka", "Backend Engineer", "applied", "2026-10-01")
+    wonka_b = add_job(conn, "Wonka", "Data Engineer", "applied", "2026-10-05")
+    add_email(conn, "g1", "2026-10-10", "rejection", match="ambiguous", job_ids=[wonka_a, wonka_b], evidence="other candidates")
+    gmail_suggestions.apply_card(conn, card_for(conn, f"job:{wonka_a}"))  # the guess closes the older one
+    add_email(conn, "g2", "2026-10-15", "interview_invite", job_ids=[wonka_a], evidence="let's schedule")
+    card = card_for(conn, f"job:{wonka_a}")
+    check(card.action == "to_process" and card.reassign_to and card.reassign_to["id"] == wonka_b,
+          "interview for a job closed by a guess -> to process, and the rejection moves to the other one")
+    count = db.get_applied_count(conn)
+    gmail_suggestions.apply_card(conn, card)
+    check(status_of(conn, wonka_a) == "process" and status_of(conn, wonka_b) == "closed",
+          "accept: the guessed job goes to process, the other one is closed")
+    b_notes = conn.execute("SELECT notes FROM jobs WHERE id=?", (wonka_b,)).fetchone()[0]
+    check("Rejected: other candidates" in b_notes and "wrong" in b_notes, "the rejection and why it moved are in the other job's notes")
+    check(db.get_applied_count(conn) == count, "the swap doesn't touch the counter")
+
+    plain = add_job(conn, "Tyrell", "QA", "closed", "2026-10-01")
+    db.update_notes(conn, plain, "[2026-10-02] Rejected: no")
+    add_email(conn, "g3", "2026-10-20", "interview_invite", job_ids=[plain])
+    check(card_for(conn, f"job:{plain}").reassign_to is None, "an interview for a job closed by a real rejection moves nothing else")
+
+    three = [add_job(conn, "Oscorp", t, "applied", d) for t, d in
+             (("SWE", "2026-10-01"), ("ML", "2026-10-02"), ("QA", "2026-10-03"))]
+    add_email(conn, "g4", "2026-10-10", "rejection", match="ambiguous", job_ids=three)
+    gmail_suggestions.apply_card(conn, card_for(conn, f"job:{three[0]}"))
+    add_email(conn, "g5", "2026-10-12", "home_assignment", job_ids=[three[0]])
+    card = card_for(conn, f"job:{three[0]}")
+    check(card.reassign_to is None and any("one of: ML, QA" in n for n in card.notes),
+          "with two other open candidates nothing is closed - a note names them")
+
     print("Not in the DB:")
     # One outside application, named three ways - must stay one card (it was split into 3 before)
     add_email(conn, "x1", "2026-09-17", "confirmation", match="not_in_db", company="Wayne", role="")

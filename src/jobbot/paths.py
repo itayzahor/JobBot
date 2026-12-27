@@ -18,6 +18,8 @@ DB_PATH = Path(os.environ.get("JOBBOT_DB_PATH", DATA_DIR / "jobs.db"))
 # The user's candidate profile (resume master record) - personal, so it lives in gitignored data/.
 PROFILE_PATH = Path(os.environ.get("JOBBOT_PROFILE_PATH", DATA_DIR / "profile.md"))
 SCRAPE_STATE_PATH = DATA_DIR / "scrape_state.json"
+# What a running scrape is doing right now ("LinkedIn 3/9") - exists only while one runs.
+SCRAPE_PROGRESS_PATH = DATA_DIR / "scrape_progress.json"
 # Resume tailoring (personal content - gitignored data/). blocks.json = every approved resume
 # building block; main.json = the main resume as a selection from them; jobs/ = per-job resumes.
 # JOBBOT_RESUME_DIR: tests point this at a throwaway folder (same idea as JOBBOT_DB_PATH).
@@ -28,6 +30,9 @@ RESUME_JOBS_DIR = RESUME_DIR / "jobs"
 # One copy per distinct version of the main resume that was sent with an application - many
 # applications share it instead of each keeping its own copy.
 RESUME_MAIN_VERSIONS_DIR = RESUME_DIR / "main_versions"
+# The academic transcript, appended after the resume page for "resume + transcript" downloads
+# (applications that take a single upload). Optional - the button only shows when it exists.
+RESUME_TRANSCRIPT_PATH = RESUME_DIR / "transcript.pdf"
 # Gmail agent. The credentials file is the OAuth client downloaded from Google Cloud; the token is
 # created on first login and is the real key to the mailbox - both stay in gitignored data/.
 GMAIL_CREDENTIALS_PATH = DATA_DIR / "gmail_credentials.json"

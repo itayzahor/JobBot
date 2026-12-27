@@ -280,6 +280,7 @@
         <a href="{{ url_for('closed') }}">Closed</a>
         <a href="{{ url_for('deleted') }}">Deleted</a>
         <a href="{{ url_for('resume.main_page') }}">Resume</a>
+        <a href="{{ url_for('skills') }}">Skills</a>
     </nav>
 
     {% for card in cards %}
@@ -297,6 +298,7 @@
             {% if card.job %}<span class="badge status">now: {{ card.job.status }}</span>
             {% elif latest.type != 'recruiter_outreach' %}<span class="badge status">not in JobBot</span>{% endif %}
             {% if card.guessed_between %}<span class="badge guess">guess - {{ card.guessed_between|length }} possible jobs</span>{% endif %}
+            {% if card.reassign_to %}<span class="badge action rejected" title="An earlier rejection was guessed to be about this job - this email shows it wasn't, so it moves to the other application">also closes: {{ card.reassign_to.title }}</span>{% endif %}
         </div>
         {% if latest.evidence %}<div class="evidence">{{ latest.evidence }}</div>{% endif %}
         <ul class="emails">

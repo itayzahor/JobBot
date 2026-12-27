@@ -155,6 +155,7 @@
     <a href="{{ url_for('closed') }}">Closed</a>
     <a href="{{ url_for('deleted') }}">Deleted</a>
     <a href="{{ url_for('resume.main_page') }}"{% if mode == 'main' %} class="active"{% endif %}>Resume</a>
+    <a href="{{ url_for('skills') }}">Skills</a>
   </nav>
 </div>
 
@@ -170,7 +171,7 @@
       </div>
       {% if similar %}
       <div style="margin:0.5rem 0;padding:0.45rem 0.75rem;border-radius:8px;font-size:0.85rem;font-weight:600;background:#fff7ed;color:#c2410c;border:1px solid rgba(194,65,12,0.2)">
-        ⚠ {{ similar.text }}: <a style="color:inherit" href="{{ similar.url }}" target="_blank" rel="noopener">{{ similar.title }} — {{ similar.company }} ↗</a></div>
+        ⚠ {{ similar.text }}: {% if similar.url %}<a style="color:inherit" href="{{ similar.url }}" target="_blank" rel="noopener">{{ similar.title }} — {{ similar.company }} ↗</a>{% else %}{{ similar.title }} — {{ similar.company }}{% endif %}</div>
       {% endif %}
       <details><summary>Job description</summary><div class="desc">{{ record.job.description|format_description }}</div></details>
     </div>
@@ -190,10 +191,10 @@
     <details class="panel section" id="about-panel">
       <summary><h2>About Me</h2><span class="sum" id="about-sum"></span></summary>
       {% if mode == 'job' %}
-      <p class="hint">Three versions - edit any of them, and press "Use this" on the one you want on the resume.</p>
+      <p class="hint">Your approved versions for this kind of job, plus your main one - edit any of them, and press "Use this" on the one you want on the resume.</p>
       <div id="about-options"></div>
       {% else %}
-      <p class="hint">Start from a saved version, then edit freely.</p>
+      <p class="hint">Start from an approved version, then edit freely.</p>
       <div class="row" style="margin-bottom:0.5rem">
         <select id="about-version"></select>
         <button type="button" id="about-use">Use this version</button>
@@ -224,11 +225,13 @@
       <button type="button" class="primary" id="approve" title="Save the PDF to your Downloads folder (replacing the previous one), mark this job as applied - which locks this resume as the version you sent - and go back to New">Approve, save &amp; mark applied</button>
       {% if record.job.url %}<a href="{{ record.job.url }}" target="_blank" rel="noopener"><button type="button">Open listing ↗</button></a>{% endif %}
       <a href="{{ pdf_url }}" target="_blank" id="open-pdf" {% if not has_pdf %}hidden{% endif %}><button type="button">Open PDF</button></a>
+      {% if has_transcript %}<a href="{{ pdf_url }}?download=1&amp;transcript=1" id="dl-transcript" {% if not has_pdf %}hidden{% endif %} title="One PDF: this resume, then your academic transcript - for applications that take a single upload"><button type="button">Download with transcript</button></a>{% endif %}
       {% else %}
       {% set pdf_url = url_for('resume.main_pdf') %}
       <button type="button" class="primary" id="save">Save</button>
       <a href="{{ pdf_url }}" target="_blank" id="open-pdf" {% if not has_pdf %}hidden{% endif %}><button type="button">Open PDF</button></a>
       <a href="{{ pdf_url }}?download=1" id="dl-pdf" {% if not has_pdf %}hidden{% endif %}><button type="button">Download PDF</button></a>
+      {% if has_transcript %}<a href="{{ pdf_url }}?download=1&amp;transcript=1" id="dl-transcript" {% if not has_pdf %}hidden{% endif %} title="One PDF: your resume, then your academic transcript - for applications that take a single upload"><button type="button">Download with transcript</button></a>{% endif %}
       {% endif %}
       <span class="fit" id="fit"></span>
       <span class="zoom" title="Click the page to zoom in or out">
@@ -246,16 +249,33 @@ const SAVED = {{ selection|tojson }};
 const PROJECTS = Object.fromEntries(BLOCKS.projects.map(p => [p.id, p]));
 let POOL = BLOCKS.skill_pool;
 // Sidebar group names that differ from their pool group's name.
-const GROUP_ALIASES = { "Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming", "Testing": "Development Tools" };
+const GROUP_ALIASES = { "Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming",
+  "Backend": "Backend & Frontend", "Frontend": "Backend & Frontend", "Testing": "Developer Tools",
+  "Development Tools": "Developer Tools", "AI-Assisted Development": "Developer Tools" };
 const poolGroupFor = name => { const n = (name || "").trim(); return POOL.find(g => g.group === n || g.group === GROUP_ALIASES[n]); };
 const MODE = {{ mode|tojson }};          // "main" or "job"
 const MAIN = {{ main|tojson }};          // the current main resume - what a job resume is compared to
 let jobStatus = {{ (record.status if record and record.created_at else "none")|tojson }};
 let DRAFT = {{ draft|tojson }};          // the AI draft for this job, or null
-// About Me versions (job mode): the three cards' texts and which one is on the resume.
-const ABOUT_STYLES = [["strengths", "Strengths"], ["personal", "Personal"], ["main", "Main resume"]];
+// About Me versions (job mode): one card per version the AI draft offers (Ownership / Growth, or
+// a single one - older drafts have Strengths / Personal), plus the main resume's.
 const SAVED_ABOUT = {{ ({"style": record.get("about_style"), "texts": record.get("about_texts")} if record else {})|tojson }};
 let aboutTexts = {}, aboutStyle = "main";
+function aboutStyles() {
+  const opts = (DRAFT && DRAFT.about_options) || [];
+  const styles = opts.length ? opts.map(o => [o.style.toLowerCase(), o.label || o.style]) : [["ownership", "Ownership"], ["growth", "Growth"]];
+  for (const k of Object.keys((SAVED_ABOUT && SAVED_ABOUT.texts) || {}))  // versions saved with an older draft
+    if (k !== "main" && !styles.some(s => s[0] === k)) styles.push([k, k[0].toUpperCase() + k.slice(1)]);
+  return styles.concat([["main", "Main resume"]]);
+}
+// The version the AI picked (newer drafts mark it; older ones put Strengths first).
+const draftPick = () => { const opts = (DRAFT && DRAFT.about_options) || [];
+  const o = opts.find(x => x.chosen) || opts[0]; return o ? o.style.toLowerCase() : null; };
+function draftAboutTexts() {
+  const t = {};
+  for (const [style] of aboutStyles()) t[style] = style === "main" ? MAIN.about : draftAbout(style);
+  return t;
+}
 
 // Editor state. Each bullet remembers the approved text it started from (orig), so an edit can be
 // saved as a replacement of that approved wording.
@@ -295,10 +315,14 @@ function replacements() {
 // ---------- rendering the editor ----------
 function renderAboutVersions() {
   if (MODE !== "main") return;
-  document.getElementById("about-version").innerHTML = BLOCKS.about_versions
-    .map((v, i) => `<option value="${i}">${esc(v.text.slice(0, 70))}…</option>`).join("");
+  document.getElementById("about-version").innerHTML = aboutLibrary()
+    .map((v, i) => `<option value="${i}">${esc(v.label)}</option>`).join("");
   document.getElementById("about").value = state.about;
 }
+
+// Every approved About Me (blocks.json about_library), flattened for the main resume's dropdown.
+const aboutLibrary = () => (BLOCKS.about_library || []).flatMap(c => Object.entries(c.versions).map(([k, text]) =>
+  ({ label: `${c.id.replace(/_/g, " ")}${Object.keys(c.versions).length > 1 ? " · " + k : ""}: ${text.slice(0, 60)}…`, text })));
 
 // ---------- About Me versions (job mode) ----------
 function draftAbout(style) {
@@ -308,12 +332,12 @@ function draftAbout(style) {
 // Fill the three cards: main from the main resume, strengths/personal from the AI draft, then any
 // edits saved with this job; the card in use always holds what's actually on the resume.
 function initAbout() {
-  aboutTexts = { strengths: draftAbout("strengths"), personal: draftAbout("personal"), main: MAIN.about };
+  aboutTexts = draftAboutTexts();
   for (const [k, v] of Object.entries((SAVED_ABOUT && SAVED_ABOUT.texts) || {})) if (v) aboutTexts[k] = v;
   const saved = SAVED_ABOUT && SAVED_ABOUT.style;
   if (saved && aboutTexts[saved] != null) aboutStyle = saved;
-  else aboutStyle = ["strengths", "personal", "main"].find(s => aboutTexts[s] && aboutTexts[s].trim() === state.about.trim())
-    || (DRAFT ? "strengths" : "main");
+  else aboutStyle = aboutStyles().map(s => s[0]).find(s => aboutTexts[s] && aboutTexts[s].trim() === state.about.trim())
+    || draftPick() || "main";
   aboutTexts[aboutStyle] = state.about;
 }
 function chooseAbout(style) {
@@ -322,14 +346,19 @@ function chooseAbout(style) {
 }
 function renderAboutOptions() {
   const el = document.getElementById("about-options"); if (!el) return;
-  const personal = DRAFT && (DRAFT.about_options || []).find(x => x.style.toLowerCase() === "personal");
-  el.innerHTML = ABOUT_STYLES.map(([style, label]) => {
+  const opts = (DRAFT && DRAFT.about_options) || [], pick = draftPick();
+  el.innerHTML = aboutStyles().map(([style, label]) => {
     const text = aboutTexts[style], chosen = style === aboutStyle;
-    const why = style === "personal" && personal && personal.traits ? `<div class="ev">${personal.asked && personal.asked.length
-        ? `Posting asks for: ${personal.asked.map(a => "“" + esc(a) + "”").join(", ")}`
-        : "The posting doesn't ask for soft skills - used the defaults for this kind of role"} → used: ${esc(personal.traits.join(", "))}</div>` : "";
+    const o = opts.find(x => x.style.toLowerCase() === style);
+    let why = "";
+    if (o && o.traits)  // an older draft's Personal version
+      why = `<div class="ev">${o.asked && o.asked.length ? `Posting asks for: ${o.asked.map(a => "“" + esc(a) + "”").join(", ")}`
+        : "The posting doesn't ask for soft skills - used the defaults for this kind of role"} → used: ${esc(o.traits.join(", "))}</div>`;
+    else if (o && style === "ownership")
+      why = `<div class="ev">${o.asked && o.asked.length ? `Posting asks for independence: ${o.asked.map(a => "“" + esc(a) + "”").join(", ")}`
+        : "The posting doesn't ask for independence"}</div>`;
     return `<div class="about-opt${chosen ? " chosen" : ""}">
-      <div class="row"><b class="grow">${label}${style === "strengths" ? ' <span class="ev" style="font-weight:400">(default)</span>' : ""}</b>
+      <div class="row"><b class="grow">${label}${style === pick ? ' <span class="ev" style="font-weight:400">(AI\'s pick)</span>' : ""}</b>
         ${text == null ? "" : chosen ? '<span class="m have">On the resume</span>' : `<button type="button" data-about-style="${style}">Use this</button>`}</div>
       ${text == null ? '<p class="hint" style="margin:0">Press "Draft with AI" to get this version.</p>'
         : `<textarea class="about-text" data-style="${style}" rows="3">${esc(text)}</textarea>`}${why}</div>`;
@@ -340,7 +369,7 @@ function renderAboutOptions() {
 // ---------- one-line summaries on the collapsed section headers ----------
 function renderSummaries() {
   const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-  const label = (ABOUT_STYLES.find(s => s[0] === aboutStyle) || [, ""])[1];
+  const label = (aboutStyles().find(s => s[0] === aboutStyle) || [, ""])[1];
   set("about-sum", (MODE === "job" ? label + ": " : "") + state.about.trim());
   set("projects-sum", state.projects.map(p => PROJECTS[p.id].title.split(" – ")[0] + ` (${p.bullets.length})`).join(" · "));
   set("skills-sum", state.skills.map(g => g.group).join(" · "));
@@ -501,7 +530,7 @@ function renderStatus() {
 // ---------- editing ----------
 if (MODE === "main") {
   document.getElementById("about-use").onclick = () => {
-    state.about = BLOCKS.about_versions[document.getElementById("about-version").value].text;
+    state.about = aboutLibrary()[document.getElementById("about-version").value].text;
     document.getElementById("about").value = state.about; renderSummaries(); schedulePreview();
   };
   document.getElementById("about").oninput = e => { state.about = e.target.value; renderSummaries(); schedulePreview(); };
@@ -638,7 +667,8 @@ async function updatePreview() {
   if (!data.html) setFit(null);
   markDirty();
 }
-// Same measurement as render.py: how far each column ends above the page bottom.
+// Same measurements as render.py: how far the main column ends above the page bottom, and how far
+// the line over Languages is above the Military Service line (the sidebar's limit).
 frame.addEventListener("load", async () => {
   const doc = frame.contentDocument; if (!doc || !doc.querySelector(".page")) return;
   await doc.fonts.ready;
@@ -647,14 +677,19 @@ frame.addEventListener("load", async () => {
   const px = 96 / 25.4;
   const about = doc.getElementById("about");
   const aboutLines = about ? Math.round(about.getBoundingClientRect().height / parseFloat(getComputedStyle(about).lineHeight)) : 0;
-  setFit(Math.min((pageBottom - last("main")) / px, (pageBottom - last("sidebar")) / px), aboutLines);
+  const top = id => doc.getElementById(id).getBoundingClientRect().top;
+  setFit((pageBottom - last("main")) / px, aboutLines, (top("military") - top("languages")) / px);
 });
 const MAX_ABOUT_LINES = 4;  // same limit render.py enforces on Save
-function setFit(freeMm, aboutLines = 0) {
+const LINE_TOLERANCE_MM = 0.3;  // same as render.py
+function setFit(freeMm, aboutLines = 0, sidebarMm = 0) {
   const el = document.getElementById("fit");
   if (freeMm === null) { el.textContent = ""; el.className = "fit"; return; }
   if (aboutLines > MAX_ABOUT_LINES) {
     el.textContent = `About Me is ${aboutLines} lines - max ${MAX_ABOUT_LINES}`; el.className = "fit bad"; return;
+  }
+  if (freeMm >= 0 && sidebarMm < -LINE_TOLERANCE_MM) {
+    el.textContent = `Sidebar is ${(-sidebarMm).toFixed(1)} mm past the Military Service line`; el.className = "fit bad"; return;
   }
   el.textContent = freeMm >= 0 ? `Fits on one page · ${freeMm.toFixed(1)} mm free · About Me ${aboutLines}/${MAX_ABOUT_LINES} lines`
     : `Too long by ${(-freeMm).toFixed(1)} mm`;
@@ -691,6 +726,7 @@ function savedOk(data, what) {
     .concat((data.warnings || []).map(m => ["warn", m])));
   document.getElementById("open-pdf").hidden = false;
   const dl = document.getElementById("dl-pdf"); if (dl) dl.hidden = false;
+  const dlt = document.getElementById("dl-transcript"); if (dlt) dlt.hidden = false;
   renderProjects(); markDirty();
 }
 
@@ -728,8 +764,8 @@ if (MODE === "main") {
   document.getElementById("approve").onclick = e => withBusy(e.currentTarget, "Saving…", saveJob(true));
   const loadDraft = () => {
     loadState(DRAFT.selection);
-    aboutTexts = { strengths: draftAbout("strengths"), personal: draftAbout("personal"), main: MAIN.about };
-    aboutStyle = aboutTexts.strengths != null ? "strengths" : "main"; state.about = aboutTexts[aboutStyle];
+    aboutTexts = draftAboutTexts();
+    aboutStyle = draftPick() && aboutTexts[draftPick()] != null ? draftPick() : "main"; state.about = aboutTexts[aboutStyle];
     renderAll();
   };
   // "Use this wording": swap the approved bullet for the suggestion, for this job only.

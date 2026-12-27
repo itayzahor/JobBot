@@ -266,6 +266,7 @@
         <a href="{{ url_for('closed') }}">Closed</a>
         <a href="{{ url_for('deleted') }}" class="active">Deleted</a>
         <a href="{{ url_for('resume.main_page') }}">Resume</a>
+        <a href="{{ url_for('skills') }}">Skills</a>
     </nav>
 
     {% for job in jobs %}
@@ -276,8 +277,8 @@
             <span class="dot">·</span>
             {% if job.site %}<span class="badge site">{{ job.site }}</span><span class="dot">·</span>{% endif %}
             <span>{{ job.posted_display }}</span>
-            <span class="dot">·</span>
-            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>
+            {% if job.url %}<span class="dot">·</span>
+            <a href="{{ job.url }}" target="_blank" rel="noopener">Open listing ↗</a>{% endif %}
         </div>
         <details>
             <summary>Description</summary>

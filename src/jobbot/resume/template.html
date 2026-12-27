@@ -60,7 +60,7 @@
 
     <section>
       <h2>Education</h2>
-      <p>{{ r.education }}</p>
+      <p>{% for line in r.education.split('\n') %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
     </section>
 
     <section>
@@ -76,7 +76,7 @@
       {% endfor %}
     </section>
 
-    <section>
+    <section id="military">
       <h2>{{ r.military.heading }}</h2>
       <p class="entry-title">{{ r.military.title }}</p>
       <ul>
@@ -101,7 +101,7 @@
     </div>
     {% endfor %}
 
-    <div class="group">
+    <div class="group" id="languages">
       <h3>Languages</h3>
       {% for lang in r.languages %}<div>{{ lang }}</div>{% endfor %}
     </div>

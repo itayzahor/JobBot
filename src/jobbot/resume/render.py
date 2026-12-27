@@ -6,7 +6,9 @@ headless Chromium (Playwright), which writes the PDF directly - no print dialog 
 real, clickable link annotations (the Slides print path had lost the LinkedIn link).
 
 Every render is checked, and a failed check raises instead of handing back a broken resume:
-- fit:   the main column and the sidebar each end above the bottom of the page;
+- fit:   the main column ends above the bottom of the page, and the sidebar's skills end above the
+  Military Service line (the line over Languages may not be lower than it - user, 2026-12-07:
+  a longer sidebar looks crowded);
 - links: every URL in the data is a clickable link in the PDF;
 - fonts: Poppins actually loaded (a silent fallback font would change the layout);
 - About Me: at most MAX_ABOUT_LINES lines - a longer one pushes everything below it down, and line
@@ -27,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 FONTS_DIR = HERE / "fonts"
 PX_PER_MM = 96 / 25.4  # CSS pixels per millimetre
 MAX_ABOUT_LINES = 4
+LINE_TOLERANCE_MM = 0.3  # the two lines may meet; sub-pixel rounding isn't an overflow
 # Rendered line count of the About Me paragraph: its height over its line height.
 _ABOUT_LINES_JS = """() => {
     const el = document.getElementById('about');
@@ -43,7 +46,7 @@ class RenderResult:
     html_path: Path | None  # only when the caller asked to keep the HTML (render_resume.py)
     pdf_path: Path
     main_free_mm: float     # empty space left at the bottom of the main column
-    sidebar_free_mm: float  # same for the sidebar
+    sidebar_free_mm: float  # from the line over Languages down to the Military Service line
     about_lines: int        # rendered lines of the About Me paragraph
     links: list[str]        # link URLs found in the PDF
 
@@ -99,14 +102,16 @@ def render(resume: dict, out_pdf: Path, keep_html: Path | None = None) -> Render
         page.goto(html_path.as_uri())
         page.evaluate("document.fonts.ready")
         fonts_ok = page.evaluate("document.fonts.check('11pt Poppins') && document.fonts.check('bold 13pt Poppins')")
-        # How far each column's content ends from the bottom of the page.
+        # Main: how far its content ends from the page bottom. Sidebar: how far the line over
+        # Languages is above the Military Service line.
         free = page.evaluate("""() => {
             const pageBottom = document.querySelector('.page').getBoundingClientRect().bottom;
             const lastBottom = (col) => {
                 const kids = [...document.getElementById(col).children];
                 return Math.max(...kids.map(k => k.getBoundingClientRect().bottom));
             };
-            return {main: pageBottom - lastBottom('main'), sidebar: pageBottom - lastBottom('sidebar')};
+            const top = (id) => document.getElementById(id).getBoundingClientRect().top;
+            return {main: pageBottom - lastBottom('main'), sidebar: top('military') - top('languages')};
         }""")
         about_lines = page.evaluate(_ABOUT_LINES_JS)
         page.pdf(path=str(out_pdf), width="210mm", height="300mm", print_background=True)
@@ -116,7 +121,10 @@ def render(resume: dict, out_pdf: Path, keep_html: Path | None = None) -> Render
         html_path = None
 
     pages, links = pdf_links(out_pdf)
-    result = RenderResult(html_path, out_pdf, free["main"] / PX_PER_MM, free["sidebar"] / PX_PER_MM,
+    sidebar_free = free["sidebar"] / PX_PER_MM
+    if -LINE_TOLERANCE_MM <= sidebar_free < 0:
+        sidebar_free = 0.0
+    result = RenderResult(html_path, out_pdf, free["main"] / PX_PER_MM, sidebar_free,
                           about_lines, links)
 
     problems = []
@@ -129,7 +137,7 @@ def render(resume: dict, out_pdf: Path, keep_html: Path | None = None) -> Render
     if result.main_free_mm < 0:
         problems.append(f"main column overflows the page by {-result.main_free_mm:.1f} mm")
     if result.sidebar_free_mm < 0:
-        problems.append(f"sidebar overflows the page by {-result.sidebar_free_mm:.1f} mm")
+        problems.append(f"sidebar goes {-result.sidebar_free_mm:.1f} mm past the Military Service line")
     missing = expected_urls(resume) - set(links)
     if missing:
         problems.append(f"links missing from the PDF: {sorted(missing)}")

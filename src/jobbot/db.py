@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta
 
-from jobbot import config
+from jobbot import config, skill_gaps
 from jobbot.paths import DB_PATH
 
 SCHEMA = """
@@ -115,6 +115,7 @@ def get_connection() -> sqlite3.Connection:
     # before any interview - set by the Gmail Inbox), so it must not be rewritten here.
     conn.execute("UPDATE jobs SET status = 'process' WHERE status = 'interviewing'")
     conn.execute(_EMAIL_SUGGESTIONS_SCHEMA)
+    conn.executescript(skill_gaps.SCHEMA)
     conn.commit()
     return conn
 
@@ -129,8 +130,9 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
 
     Every processed job should be inserted (even auto-rejected ones, with status='rejected') so
     dedup catches it on future scrapes instead of re-running regex/Gemini on it every run.
+    A job with no URL (added by hand - manual_jobs.py) passes its own "id" instead.
     """
-    job_id = hash_url(job["url"])
+    job_id = job.get("id") or hash_url(job["url"])
     if job_exists(conn, job_id):
         return False
     try:
@@ -144,7 +146,7 @@ def insert_job(conn: sqlite3.Connection, job: dict, status: str = "new") -> bool
                 job.get("title"),
                 job.get("company"),
                 job.get("location"),
-                job["url"],
+                job.get("url"),
                 job.get("description"),
                 job.get("min_years"),
                 job.get("decision"),
@@ -319,6 +321,7 @@ def mark_applied(conn: sqlite3.Connection, job_id: str) -> None:
     _adjust_applied_count(conn, 1)
     conn.commit()
     _resume_hook("freeze", job_id)
+    _gaps_hook(skill_gaps.record_application, conn, job_id)
 
 
 def undo_applied(conn: sqlite3.Connection, job_id: str) -> None:
@@ -327,6 +330,7 @@ def undo_applied(conn: sqlite3.Connection, job_id: str) -> None:
     _adjust_applied_count(conn, -1)
     conn.commit()
     _resume_hook("unfreeze", job_id)
+    _gaps_hook(skill_gaps.forget_application, conn, job_id)
 
 
 def _resume_hook(action: str, job_id: str) -> None:
@@ -340,6 +344,16 @@ def _resume_hook(action: str, job_id: str) -> None:
     except Exception as e:
         # stderr, never stdout: db is also used inside the MCP server, where stdout is the protocol.
         print(f"[warning] couldn't {action} the resume for job {job_id}: {type(e).__name__}: {e}",
+              file=sys.stderr)
+
+
+def _gaps_hook(action, conn: sqlite3.Connection, job_id: str) -> None:
+    """Count the application's missing skills (skill_gaps.py) / take them back on undo. Never fatal,
+    and stderr only, for the same reasons as _resume_hook."""
+    try:
+        action(conn, job_id)
+    except Exception as e:
+        print(f"[warning] couldn't update the skill gaps for job {job_id}: {type(e).__name__}: {e}",
               file=sys.stderr)
 
 

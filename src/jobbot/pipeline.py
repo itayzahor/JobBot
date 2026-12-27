@@ -7,13 +7,17 @@ The CLI entry point (--log-to-file, --force) lives in the thin pipeline.py shim 
 root, not here - see that file for why it stays at the root.
 """
 
+import queue
+import threading
 from datetime import datetime, timezone
 
 import pandas as pd
 
 from jobbot import config, db, dedup, scrape_state
 from jobbot.filters import filter_job
-from jobbot.scraper import scrape_all
+from jobbot.scraper import scrape_batches
+
+_SITE_LABELS = {"linkedin": "LinkedIn", "indeed": "Indeed"}
 
 
 def _text(value) -> str:
@@ -33,7 +37,7 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
     # hours_old is an explicit override for a one-off wider scrape (e.g. manually pulling in more
     # ground-truth examples to label) - takes precedence over the normal auto-computed window. None
     # (the normal case) falls back to elapsed time since the last scrape, which itself falls back to
-    # config.HOURS_OLD inside scrape_all if no prior scrape was recorded. Widening to actual elapsed
+    # config.HOURS_OLD inside scrape_batches if no prior scrape was recorded. Widening to actual elapsed
     # time (rather than always using the fixed default) means a gap - computer asleep/off - doesn't
     # silently miss everything posted during it.
     # The gap-widening is capped at config.MAX_JOB_AGE_DAYS, though: after a long absence, postings
@@ -44,26 +48,65 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
     else:
         elapsed = scrape_state.hours_since_last_scrape()
         hours_old_override = None if elapsed is None else min(elapsed, config.MAX_JOB_AGE_DAYS * 24)
-    df = scrape_all(hours_old_override=hours_old_override)
-    conn = db.get_connection()
+    try:
+        conn = db.get_connection()
+        # The URL check can't see the same job under another URL (the other site, a double
+        # posting, a repost, or another search term's copy from earlier in this run). So every new
+        # job is also compared by content with every job already in the DB (dedup.py) - before
+        # Gemini, so a copy costs no call. Jobs inserted during this run join the list as they go,
+        # which is what dedups across batches: LinkedIn is scraped first, so when a job is on both
+        # sites the Indeed copy is the one hidden.
+        earlier = [dedup.job_from_row(r) for r in db.get_dedup_candidates(conn)]
+        counts = {"inserted": 0, "rejected": 0, "dupe": 0, "copy": 0, "error": 0}
+        _scrape_and_process(conn, hours_old_override, earlier, counts)
+        _finish_run(conn, counts)
+    finally:
+        scrape_state.clear_progress()
 
-    # scraper._dedup_cross_site only compares jobs within this run, and the URL check can't see the
-    # same job under another URL (the other site, a double posting, a repost). So every new job is
-    # also compared by content with every job already in the DB (dedup.py) - before Gemini, so a
-    # copy costs no call. Jobs inserted during this run join the list as they go.
-    earlier = [_dedup_job(r) for r in db.get_dedup_candidates(conn)]
 
-    counts = {"inserted": 0, "rejected": 0, "dupe": 0, "copy": 0, "error": 0}
-    for _, row in df.iterrows():
-        # One malformed row must never sink the whole run: a crash here skips the
-        # set_last_scrape_time() below, so every later run silently retries (and re-crashes on)
-        # an ever-widening window - exactly what happened with the missing-company bug.
+def _scrape_and_process(conn, hours_old_override, earlier: list[dedup.Job], counts: dict) -> None:
+    """Scrape in a background thread and filter/save each (site, term) batch as it arrives, so
+    jobs reach the dashboard while later terms are still being scraped, and Gemini calls overlap
+    the wait for LinkedIn instead of all running after it. The DB connection stays on this thread.
+    """
+    batches: queue.Queue = queue.Queue()
+    done = object()
+    failure: list[BaseException] = []
+
+    def show_search(site: str, number: int, of: int) -> None:
+        scrape_state.set_progress(f"{_SITE_LABELS.get(site, site)} {number}/{of}")
+
+    def scrape() -> None:
         try:
-            counts[_process_row(conn, row, earlier)] += 1
-        except Exception as e:
-            counts["error"] += 1
-            print(f"  skipped {row.get('job_url')}: {type(e).__name__}: {e}")
+            for batch in scrape_batches(hours_old_override, on_search=show_search):
+                batches.put(batch)
+            scrape_state.set_progress("Filtering the last jobs…")
+        except BaseException as e:  # re-raised below, so the run isn't recorded as a success
+            failure.append(e)
+        finally:
+            batches.put(done)
 
+    threading.Thread(target=scrape, name="scraper", daemon=True).start()
+
+    while (item := batches.get()) is not done:
+        _step, _total, site, term, df = item
+        before = counts["inserted"]
+        for _, row in df.iterrows():
+            # One malformed row must never sink the whole run: a crash here skips the
+            # set_last_scrape_time() below, so every later run silently retries (and re-crashes on)
+            # an ever-widening window - exactly what happened with the missing-company bug.
+            try:
+                counts[_process_row(conn, row, earlier)] += 1
+            except Exception as e:
+                counts["error"] += 1
+                print(f"  skipped {row.get('job_url')}: {type(e).__name__}: {e}")
+        print(f"  '{term}' on {site}: {counts['inserted'] - before} new on the dashboard")
+
+    if failure:
+        raise failure[0]
+
+
+def _finish_run(conn, counts: dict) -> None:
     expired = db.expire_old_new_jobs(conn, config.MAX_JOB_AGE_DAYS)
     cleaned_up = db.cleanup_old_rows(conn)
     # Resume files go with their job rows (resume/job_resumes.py). Never fatal for the scrape.
@@ -90,6 +133,7 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
     # The Gmail agent rides on the same schedule. Imported here, not at the top, so the frequent
     # throttled no-op runs above never pay for loading LangGraph; and a Gmail failure (expired
     # login, network) must never look like a failed scrape.
+    scrape_state.set_progress("Checking email…")
     try:
         from jobbot import gmail_agent
 
@@ -104,11 +148,6 @@ def run(force: bool = False, hours_old: int | None = None) -> None:
     if closed:
         print(f"{closed} applications/processes closed (no news in {db.STALE_DAYS} days)")
 
-
-def _dedup_job(row) -> dedup.Job:
-    return dedup.Job(row["id"], row["title"] or "", row["company"] or "", row["description"] or "",
-                     datetime.strptime(row["first_seen"], "%Y-%m-%d %H:%M:%S"), row["status"],
-                     row["site"] or "", row["location"] or "")
 
 
 def _process_row(conn, row, earlier: list[dedup.Job]) -> str:

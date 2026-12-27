@@ -29,10 +29,45 @@ restructure (below) needed zero changes to any of that live, external automation
 adds `src/` to `sys.path`, imports the real logic from `jobbot.pipeline` / `jobbot.webapp`, and
 handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
 
+## Trying it
+- **Never the real dashboard.** The `JobBot-Dashboard` task holds port 5000 on the real
+  `data/`. Check changes on a second dashboard running on copies:
+  `cp data/jobs.db <scratch>/jobs.db && cp -r data/resume <scratch>/resume`, then
+  `JOBBOT_DB_PATH=<scratch>/jobs.db JOBBOT_RESUME_DIR=<scratch>/resume venv/Scripts/python.exe app.py --port 5055`
+  and open http://localhost:5055. On the copy, Apply / Delete / Restore / Inbox Accept / notes /
+  Add a job are all safe.
+- **Never click or run, even on the copy:**
+  - **Scrape Now**: `scrape_state.json` has no override, so it resets the real schedule (and
+    makes paid Gemini calls).
+  - **Draft with AI / Redraft**: a paid Gemini call. Opening Resume on a job with no saved
+    resume starts one automatically, so pick a job that already has one unless the change is
+    about tailoring.
+  - **Approve, save & mark applied**: writes the PDF into the real Downloads folder, replacing
+    the user's resume file.
+  - `pipeline.py`, `scripts/gmail_run.py`: a real scrape and Gmail run against real state.
+- **Afterwards:** stop the server and delete the copies, because they hold the real job history.
+- **Screenshots** show real applications. They go in the report to the user and never in a
+  commit or PR (the repo is public).
+
 ## Step 1 - Scraping
 - Library: `python-jobspy` (`pip install python-jobspy`)
 - Scrapes each (search term, site) pair as a *separate* `scrape_jobs` call, not one combined
   `site_name=["linkedin", "indeed"]` call - required because of the `hours_old` quirk below.
+- **Batches, processed while scraping (2026-12-01)**: `scraper.scrape_batches()` yields each
+  (site, term) result as soon as it's in; `pipeline._scrape_and_process` runs it in a background
+  thread and filters/saves each batch on the main thread (which owns the DB connection) while the
+  next term is scraped. Before, nothing reached New until all 18 searches (~12 min) were done -
+  the user thought the scrape was broken. **All LinkedIn terms run before any Indeed term** (user
+  applies on LinkedIn): the same job on both sites is then caught by the content dedup
+  (`dedup.check`, against every job saved so far this run) and the later Indeed copy is the one
+  hidden; a job found again under another term is skipped by the URL check. `scrape_all()` (all
+  batches + `_dedup_cross_site`) remains for `qa/build_review.py` only. Progress ("LinkedIn 3/9",
+  "Checking email…") goes to `data/scrape_progress.json` via `scrape_state.set_progress` - a file,
+  since a scheduled run is another process; treated as no-scrape after 20 min without an update
+  (a killed run can't clean up). A search with 0 results is skipped: JobSpy returns a DataFrame
+  with *no columns* then, and reading its `description` crashed every run on 2026-12-02 (Indeed
+  "product manager") - the crash skips the last-scrape timestamp, so every 15-min task firing
+  scraped again from scratch.
 - `country_indeed="Israel"` (required for Indeed)
 - `location="Tel Aviv, Israel"` (or another city - LinkedIn is global, doesn't need a country param)
 - `linkedin_fetch_description=True` - critical, fetches the full description needed for step 2
@@ -82,7 +117,7 @@ handles the `--log-to-file` redirect (now writing to `logs/`) before delegating.
   `search_terms` are unioned.
 
 ## Step 1.5 - Content dedup across runs (`src/jobbot/dedup.py`, built 2026-12-01)
-The URL check and `_dedup_cross_site` (one run only) missed the same job under another URL: the
+The URL check and `_dedup_cross_site` (one run only - and since batching, `qa/` only) missed the same job under another URL: the
 other site scraped a day later, an employer posting twice, a repost. The user applied to several jobs
 twice, finding out only on the company's site after tailoring a resume. No ID solves it: LinkedIn's
 ID is per posting and its guest pages don't say "Reposted" (checked); the employer's requisition
@@ -497,23 +532,30 @@ and an ambiguous match treats an auto-closed job (never answered) as open.
     available, so the display always has something rather than a blank when a source lacks the
     data. Computed in the `/` route (`dict(row)` + a `posted_display` key) rather than in the
     template, since Jinja doesn't parse dates.
-- **"Add a job by hand"** (collapsible form on New, `POST /add_job`): link, title, company,
-  optional location, pasted description - for a job the scraper missed (usually a search term it
-  doesn't cover). Manual entry on purpose (user: rare enough that filling a form beats a fragile
-  fetcher; `scripts/add_job.py` still fetches LinkedIn links from the command line). Skips the
-  filter, `reason = db.MANUAL_REASON` ("Added by hand"), which `expire_old_new_jobs` never expires.
-  A LinkedIn link is rewritten to the scraper's `/jobs/view/<id>` form so dedup still matches; other
-  links keep their URL with `site='manual'`. Already in the DB: rejected/deleted -> back to New,
-  otherwise a notice names the tab it's on.
+- **"Add a job by hand"** (collapsible form on New, `POST /add_job`, and the MCP `add_job` tool -
+  both call `manual_jobs.add_job`): title, company, optional link/location/pasted description - for
+  a job the scraper missed (usually a search term it doesn't cover), or one with no posting at all
+  (a relative emailed it - link optional since 2026-12-02). Manual entry on purpose (user: rare
+  enough that filling a form beats a fragile fetcher; `scripts/add_job.py` still fetches LinkedIn
+  links from the command line). Skips the filter, `reason = db.MANUAL_REASON` ("Added by hand"),
+  which `expire_old_new_jobs` never expires. A LinkedIn link is rewritten to the scraper's
+  `/jobs/view/<id>` form so dedup still matches; other links keep their URL with `site='manual'`.
+  **No link:** `url` is NULL, `site='manual'`, and the id is a hash of `manual:` + normalized
+  company + title - so adding the same job twice is caught (no date in it on purpose: re-adding a
+  job you already applied to says which tab it's on instead of duplicating it). Every "Open
+  listing" link is hidden when `url` is empty. **Content dedup** (`dedup.check`) runs on every
+  manual add: a copy of a job first seen in the last 3 days *is* that job; an older look-alike of
+  one the user acted on is added with `similar_to`. Already in the DB: rejected/deleted -> back to
+  New, otherwise a notice (or the tool's message) names the tab it's on.
 - A "Clear jobs older than [N] days" form (`POST /clear_old`, defaults to `config.MAX_JOB_AGE_DAYS`,
   asks for confirmation) - see "Stale-job expiry" in Step 3.
 - A "Last scraped: X ago" line and a "Scrape Now" button (`POST /scrape`) let the user trigger a
   scrape on demand instead of waiting for the next scheduled one - see Scheduling below for how
   this interacts with the automatic schedule. Runs in a background thread (`threading.Thread`) so
   the request returns immediately rather than blocking on the several minutes a full scrape takes;
-  a module-level `_scraping_in_progress` flag stops a double-click (or an overlapping scheduled
-  run) from starting two concurrent scrapes against the same DB, and the page shows a disabled
-  "Scraping…" button while one is running. The page never reloads itself: it used to
+  the progress file (Step 1) plus a module-level `_scraping_in_progress` flag stop a double-click
+  or a click during a scheduled run from starting two concurrent scrapes against the same DB, and
+  the page shows a disabled "Scraping… LinkedIn 3/9" button while one (either kind) is running. The page never reloads itself: it used to
   (`<meta refresh>` every 10s), which closed any open description and jumped the list mid-read.
   Now a small script polls `GET /scrape_status?since=<page load time>` (every 10s while scraping,
   60s otherwise - so it also notices scheduled scrapes) and shows a "N new jobs found · Show them"
@@ -529,9 +571,12 @@ Exposes the jobs DB to an LLM client (Claude Desktop / Claude Code) over stdio, 
 - SDK is `mcp` **2.x**: `FastMCP` is now `mcp.server.mcpserver.MCPServer`. Anticipated failures
   must raise `ToolError` - any other exception is treated as a crash and its message is hidden
   from the model (it only sees "Error executing tool X").
-- Tools: `search_jobs`, `get_job`, `mark_applied`, `move_to_process`, `add_note`, `get_stats`,
+- Tools: `search_jobs`, `get_job`, `add_job`, `mark_applied`, `move_to_process`, `add_note`, `get_stats`,
   `get_profile`, `suggest_profile_update`; prompt: `interview_prep(company, stage)`; resource: `profile://me`. Job tools
-  wrap `db.py`, so status rules match the dashboard.
+  wrap `db.py`, so status rules match the dashboard. `add_job` shares `manual_jobs.add_job` with the
+  dashboard form (link optional - see "Add a job by hand"); its docstring tells the model to call it
+  only after `search_jobs` found nothing, never to invent a link, and to follow with `mark_applied`
+  if the user already applied. The Gmail agent's allowlist keeps it read-only, so it can't add jobs.
 - **Candidate profile** (`data/profile.md`, gitignored - personal, repo is public; path override
   `JOBBOT_PROFILE_PATH`): the user's master record - skills with honest levels, every project,
   home assignments, courses, interview stories. Exposed both as a resource (user-attached in
@@ -744,8 +789,13 @@ files (code comments, prompt examples and tests use made-up companies).**
      first - companies tend to answer in order. The model only reports `ambiguous` + candidates;
      Python picks the oldest (same split as `fit` in the job filter), skipping ones already closed.
      The note records that it was a guess, but only when the card changes a status. "Ambiguous"
-     between duplicate scrapes of one posting is treated as a plain match. Not built yet: auto-swap
-     when an interview arrives for a job closed by guess - use Reopen on the Closed tab.
+     between duplicate scrapes of one posting is treated as a plain match. **A wrong guess is
+     undone (2026-12-02):** when an interview/home task arrives for a job a guessed rejection
+     closed, the card moves it to process as usual and, if exactly one other candidate of that
+     rejection is still open, also closes that one ("also closes: X" badge) with the rejection and
+     why it moved in its notes. Several open candidates -> nothing else closes, a note names them.
+     The guessed job is recognized by its "[date] Matched by guess" note plus the accepted
+     ambiguous rejection row (the email row doesn't store which candidate was picked).
 - **Eval tooling (`qa/`):** `gmail_dataset.py` (save pre-filtered mail with bodies),
   `label_emails.py` (port 5001, review labels), `gmail_eval.py` (classifier), `gmail_match_eval.py`
   (matcher, fed the classifier's saved output so the two are scored separately), and
@@ -818,9 +868,32 @@ can't tell when text overflows the page, and the Slides print path had lost the 
 - **Editor layout (both modes):** every editor section (AI draft, Changes from main, About Me,
   Projects, Skills) is a collapsible `<details class="section">`, closed by default, opening in
   place and pushing the rest down - per user request, to focus on one section at a time. Each
-  header shows a one-line summary of its contents. On a job's page, About Me opens to three cards
-  - Strengths (default), Personal, Main resume - each editable, "Use this" puts one on the resume;
-  the chosen style and all three texts are saved with the job (`about_style`, `about_texts`).
+  header shows a one-line summary of its contents. On a job's page, About Me opens to one card per
+  version the draft offers (Ownership / Growth, or one "For this kind of job"; drafts from before
+  2026-12-07 show Strengths / Personal) plus Main resume - each editable, "Use this" puts one on
+  the resume; the chosen style and all texts are saved with the job (`about_style`, `about_texts`).
+- **Sidebar structure and length (2026-12-07)** - replaces the group names, group order, "cut from
+  the last group" and lone-group rules in the next bullets. Five fixed skill groups (the pool groups in
+  `blocks.json`): AI & Machine Learning, Programming, Backend & Frontend, Data, Developer Tools
+  (Claude Code first; also Copilot, ChatGPT, Git, Linux, Bash...). Code puts every skill in its pool
+  group and orders the groups (`tailor._group_order`): AI first for AI / ML jobs and any job whose
+  posting emphasizes AI (`ai_emphasis`: the model quotes it, a passing mention doesn't count); data
+  jobs Programming -> Data -> AI -> Backend & Frontend; the rest Programming -> Backend & Frontend
+  -> Data -> AI. Developer Tools always ends the skills; coursework first or last, as before. Inside
+  a group: Java / Claude Code first, then what the posting asks for, then pool order - except
+  Backend & Frontend: backend skills, then frontend, each side in the model's ranking.
+  `blocks.json` `general_skills` (Linux, Bash, PowerShell - university, no project) may appear unasked
+  on any resume, like a chosen project's fillers; they still show under Developer Tools.
+  A sixth group, Networking (TCP/IP, UDP, HTTP, DNS - basic, from the course), and "REST APIs" show
+  only when the posting asks; Networking sits just above Developer Tools.
+  **Leftover space -> AI group** (user, 2026-12-27; `tailor._fill_ai_group`, after `_fit`): with
+  JobBot on the resume, the missing ones of LLM APIs, AI Agents, Prompt Engineering (that order) are added, all
+  or none, if the page still passes its checks; then Computer Vision the same way when ScanMate is
+  on it too. A new AI group goes just above Developer Tools.
+  **Length limit:** the line over Languages may not be lower than the Military Service line
+  (`render.py` refuses it, so Save does too; the fit badge shows it). Cut order: extras, role,
+  related, asked; never core (GitHub is no longer core: Git is enough, GitHub shows only when the
+  posting names it - user, 2026-12-07). A heading costs about 2 skills of space. `qa/test_sidebar.py` covers it.
 - **Sidebar = justified items only** (user caught JavaScript/TypeScript/three databases kept on
   every draft - a prompt target "about as long as the main resume's" made the model pad with the
   main sidebar). No length target now; each item carries a `layer`: asked (posting names it),
@@ -851,8 +924,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   "C-level". **Fewer
   one-line groups**: pool groups Data + Databases are one group titled just "Data", Testing is in Development Tools. Groups are never merged under joined titles (user disliked "Backend & Frontend"): `_fix_lonely_groups` tops a lone item's group up with up to 2 more items from the same pool group that are fillers of the chosen projects (marked extra, trimmed first); still alone and only an extra -> left off; a lone asked/related/core item keeps its line; Claude Code alone under AI-Assisted Development is OK. `tailor._call_model` also retries dropped connections (httpx/httpcore), not just Gemini API errors.
 - **Prompt structure (audited 2026-11-11, input ~9.6k -> ~7.8k tokens, no quality loss):** tagged
-  parts, stable first and the job last - `<profile>`, `<resume_blocks>`, `<main_about>`,
-  `<length_limit>`, `<job_posting>` (tags, not `#` headings: the profile has its own headings).
+  parts, stable first and the job last - `<profile>`, `<resume_blocks>`, `<about_categories>`,
+  `<job_posting>` (tags, not `#` headings: the profile has its own headings; `<main_about>` and
+  `<length_limit>` went away with model-written About Me, 2026-12-07).
   `SYSTEM_INSTRUCTION` is the agent's **single rulebook** - the profile's "## Resume" section (the
   human-readable copy of the same rules, which had drifted) is left out, as are "What I'm looking
   for", Pending review / Interview stories / Personal, and the Basics bullets for military, contact,
@@ -864,6 +938,18 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   typical: ~8k in, ~2k out, 2-7k thinking. Requirement calibration rules: "partial" = less of the
   same thing (not adjacent); an unmet number (GPA, years) is "missing"; evidence respects skill
   tiers.
+- **About Me is no longer written by the model (2026-12-07, after a recruiter's review)** - this
+  replaces the "About Me wording", "max 4 lines" shortening and Strengths/Personal parts below.
+  `blocks.json` `about_library` holds the user's approved texts per job category (software
+  engineer = fallback, AI engineer, ML/CV, solutions/FDE, product/TPM, QA, data, embedded,
+  security), each with `ownership` + `growth` versions or one `fixed`. The model returns
+  `about_category` + `independence_asked` (quotes); `tailor._pick_about` picks ownership when the
+  posting asks for independence, else growth - same split as `fit` in the filter. The editor shows
+  the category's versions (AI's pick preselected; a single `fixed` version is titled "For this
+  kind of job") plus main; old drafts still show Strengths/Personal, and every draft keeps the
+  wording it was made with. `_to_selection` also puts JobBot first for AI engineer jobs and for
+  solutions jobs the model marks `ai_focused`, and ScanMate first otherwise. `qa/test_about_pick.py` covers both with made-up data. Old blocks/main are in
+  `data/resume/archive/2026-12-06/`.
 - **About Me wording** (picked by the user from a side-by-side of 4 variants x 4 jobs): sentence 1 is
   "<Title> who builds <1-2 broad areas>" with areas from a fixed list in the prompt (AI-powered
   applications, backend systems, data-driven applications, automation tools, end-to-end products,
@@ -875,10 +961,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   Military Service to the bottom edge. Measured, not word-counted (line count depends on font and
   column width): `render.py` measures the `#about` paragraph's height / line-height, a longer one
   fails the render check like an overflow (so Save refuses it), and the editor's fit badge shows
-  "About Me N/4 lines" live, red when over. The agent gets the main About Me's character count as
-  its budget (that text is exactly 4 lines) - writing to length reads far better than cutting
-  afterwards, which turned sentences into trait lists; `tailor._fit_about` measures both versions
-  and only then asks the model to shorten (2 tries), as a safety net.
+  "About Me N/4 lines" live, red when over. Since 2026-12-07 the agent no longer writes About Me
+  (every approved library text measures 3 lines), so its character budget and the
+  `_fit_about` shortening calls are gone.
 - **Resume storage** (user: "I don't want 170 copies of my main resume"). Measured: a PDF is ~22 KB, the JSON 3-12 KB, but the HTML the PDF is rendered from was ~420 KB (embedded font) and unused - `render.render()` now writes it to a temp dir (`keep_html=` only for `render_resume.py`). An application sent with the main resume points to `main_versions/<fingerprint>.pdf|json` - one copy per distinct version of the main resume (fingerprint = hash of the assembled resume), shared by every application sent with it; `sent_pdf_path()` resolves which PDF a job shows. **Retention follows the job row** (user decision, keeping the existing 90-day applied rule): `job_resumes.cleanup()` runs after `db.cleanup_old_rows()` in every `pipeline.run()` and deletes a job's resume/draft files once its row is gone (new/deleted/rejected 7d, applied/closed 90d, process never), main versions no record points to, and any leftover HTML. Whole app at the time: data 15 MB (13 MB jobs.db), resumes ~0.1 MB, venv 608 MB, Playwright browsers ~2.3 GB outside the project (3 Chromium versions; JobBot uses the newest).
 - **Resume lock - the version sent stays as sent** (built 2026-11-11, user requirement). `db.mark_applied` - the one function the dashboard's Apply, the MCP `mark_applied` and an Inbox Accept all use - calls `job_resumes.freeze()`: a saved/approved resume becomes `status='sent'`; with nothing saved, the main resume (what was actually sent) is copied in with its PDF. Idempotent. Gmail-found outside applications (`site='gmail'`) are never frozen - what was sent is unknown. `db.undo_applied` -> `unfreeze()` (an accidental Apply). The hook is a lazy import (resume imports db), never fatal, and warns to **stderr** (db runs inside the MCP server, where stdout is the protocol). A sent resume - or an applied job with nothing recorded (applied before this existed) - opens the read-only `resume_sent.html` (PDF preview + download); save and AI draft return 409. Applied/Processes cards show only "Resume sent". `paths.RESUME_DIR` honours `JOBBOT_RESUME_DIR` so tests never touch real resumes: `qa/test_resume_lock.py` (13 checks, made-up data), and `test_mcp_server.py` / `test_gmail_suggestions.py` now set it too (their mark_applied calls would otherwise freeze fake jobs into the real data/resume/jobs/).
 - **Tailoring agent** (`resume/tailor.py`, model `gemini-3.8-flash` - stronger than the filter's
@@ -894,18 +979,9 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   as the drop order. Rewordings are never applied - the editor shows them with "Use this wording".
   Python also drops unknown projects and skills outside the pool, keeps "C" only if the posting
   names C, **puts Java first** in its group (the user's interview language), renames a "Languages"
-  group, flags About Me red flags ("passionate", "N years", "graduate"/"student", "experienced
-  in", tool names - About Me is the user's deliberate aspirational positioning: target title first
-  ("Software Engineer focused on..."), general strengths, tools stay in the sidebar; a "more
-  personal" About Me was proposed and rejected; the user then asked for a *second* option instead:
-  the agent writes two versions every time - "Strengths" (title + focus, "Strong foundation in...")
-  and "Personal" (same first sentence, then how they work). Personal is aimed at the posting:
-  the model first quotes the soft skills the posting asks for (`soft_skills_asked`), then answers
-  them with 2-3 traits from a fixed list the profile backs (`traits_used`); role-type defaults are
-  only a fallback when the posting asks for none - an earlier version forced per-role traits and
-  would have ignored a posting that asks for teamwork. Never military in About Me (code-flagged),
-  stock phrases like "team player" flagged. The AI panel shows "Posting asks for: … → used: …"
-  and "Use this" per version; Strengths is the default), and **fits the page by dropping the
+  group (until 2026-12-07 it also wrote two About Me versions, "Strengths" and "Personal", and
+  red-flag-checked them - replaced by the approved `about_library`, see the note above), and
+  **fits the page by dropping the
   lowest-ranked bullet of the fullest project / last sidebar skill and re-rendering**. Every enforced
   rule becomes a visible note. The prompt gets the profile **minus** "Pending review" (unverified),
   "Interview stories" and "Personal". Drafts are stored as `data/resume/jobs/<id>.draft.json`,
@@ -916,6 +992,12 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   line (default: the 3 jobs in the gitignored `data/resume/test_jobs.json`). First run: project
   choice/order, sidebar and requirement checks were good; About Me tended to inflate ("Experienced
   in designing LangGraph agents" for one agent) - left for the user's edits to decide.
+- **Resume + transcript in one PDF** (2026-12-02, for applications that take a single upload):
+  `?transcript=1` on any resume PDF route (main, per-job, sent) appends
+  `data/resume/transcript.pdf` after the resume with pypdf, served as "<name> - Resume and
+  Transcript.pdf". Merged on request, never stored. The "Download with transcript" button shows
+  only when that file exists (gitignored - personal; check a new copy for the national ID before
+  dropping it in).
 - `scripts/render_resume.py [json] [-o out.pdf]` renders by hand (default: the main resume);
   `resume/example_resume.json` is a made-up full resume for the public repo.
 - The rules for what tailoring may change per section (fixed blocks, About Me rewritten, projects
@@ -932,7 +1014,22 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   in the pool, under Frontend). Of these, only JavaScript is a filler; Playwright and HTML/CSS
   appear only when a posting asks for them (user's choice). Earlier per-job AI drafts
   (`<id>.draft.json`) keep the old wording on purpose, as a record of what the AI produced. Sent
-  resumes are frozen PDFs and didn't change.
+  resumes are frozen PDFs and didn't change. **Superseded 2026-12-06:** after a recruiter's review
+  JobBot and ScanMate were rewritten to 4 bullets each (old blocks/main in
+  `data/resume/archive/2026-12-06/`); drafts again keep the wording they were made with.
+
+## Skill gaps (`src/jobbot/skill_gaps.py`, the Skills tab, built 2026-12-07)
+Which skills the jobs the user applies to ask for and the user lacks, ranked, to decide what to learn.
+- The tailoring draft's requirements also carry `gaps`: short names of the learnable skills behind
+  each partial / missing one, reusing `<known_skill_gaps>` so counts add up. No extra model call.
+- `db.mark_applied` copies them into the `skill_gaps` table (drafts are deleted with the job row;
+  these rows never are, and hold no company or title); `undo_applied` removes them. No draft, no count.
+- Points: missing must-have 3, missing nice-to-have 1, partial half. One count per application.
+  AWS / GCP / Azure / "cloud" count as one skill (`MERGED`).
+- The user marks each skill To learn / Learning / Have it / Ignore (`skills` table). A skill in the
+  resume's skill pool is "have" automatically; a course isn't. Nothing here changes a resume.
+- The ranking is personal (it lists gaps) - it stays in the DB, never in committed files.
+- `qa/test_skill_gaps.py` covers it.
 
 ## Personal website (`site/itayzahor/`) - a separate git repo inside this folder
 The user's personal site (TanStack Start + React, built with Lovable) was moved here on 2026-11-23
@@ -962,7 +1059,7 @@ inside `site/itayzahor/`, never from the JobBot root.
     (when public); no summary paragraph, no demo/diagram/stat (tried and dropped 2026-11-30: user
     wants the features, like the resume). Bullets = the project's own `card_lines` (what the product
     does for a user - ScanMate's, since its resume bullets are about how it was built), else its
-    resume bullets from `blocks.json` (`card_bullets` picks indices - Job Bot shows 4 of 7), else
+    resume bullets from `blocks.json` (`card_bullets` picks indices; Job Bot has 4 bullets since 2026-12-06 and shows them all), else
     its first `features`; max 4 on big
     cards, 3 otherwise. `card_emphasis` lists phrases bolded in dark rust; `publish_site.py` refuses
     a phrase that isn't on the card. Big cards are widest with the accent bar; small are narrower.
@@ -1065,15 +1162,9 @@ inside `site/itayzahor/`, never from the JobBot root.
   AI draft is stored (`<id>.draft.json`) next to the version the user approved, with
   `main_at_start` - compare them (About Me rewritten? projects swapped? bullets/skills added or
   dropped?) and turn the recurring edits into prompt/code fixes, plus an eval set to test them.
-- **About Me wording** (user, 2026-12-01): some formats and words the agent writes aren't liked.
-  First collect the concrete ones from the user (the feedback step above will also surface them),
-  then add them to `_ABOUT_RED_FLAGS` / the prompt in `tailor.py` and regression-test on the 3
-  test jobs.
-- **Add a job: from the MCP server, and without a link** (user, 2026-12-01). An `add_job` MCP tool
-  wrapping the same logic as `POST /add_job` (so the model can add a job mentioned in chat), and a
-  link made optional on both paths - e.g. a job a relative sent by email to apply for. A job with
-  no URL needs another id (hash of `manual:` + company + title + date?) and `site='manual'`; the
-  dashboard's "Open listing" must handle a missing URL; dedup then rests on content (`dedup.py`).
+- ~~**About Me wording**~~ (user, 2026-12-01) - done another way on 2026-12-07: the user wrote and
+  approved every About Me (`about_library`), the agent only picks. New wording = editing the
+  library, not the prompt.
 - **The MCP client doesn't always look a job up** (user, 2026-12-01): talking about a job in Claude
   Desktop doesn't reliably trigger `search_jobs`/`get_job`. Chosen: (1) + (2), plus "JB" in a
   message as the user's explicit "check JobBot" keyword. (1) done 2026-12-01; (2) is the user's
@@ -1085,8 +1176,10 @@ inside `site/itayzahor/`, never from the JobBot root.
   `interview_prep`; (4) one `find_job` tool returning the full best match, so a lookup is one call.
 - **"Tell me about yourself / why this job" paragraph** (user, 2026-11-12): the tailoring agent
   also writes one per job, for application forms and interviews.
-- **Gmail Inbox:** when an interview email arrives for a job that was closed by a guess, switch it
-  automatically (today: Reopen on the Closed tab).
+- **Embeddings as a free pre-filter** (user, 2026-12-07): embed each job and compare it with
+  applied/deleted jobs to screen out obvious misses before the Gemini filter (a local embedding
+  model costs nothing). Not for picking About Me categories - that rides on the tailoring call at
+  no extra cost, and ownership-vs-growth depends on specific phrases embeddings don't capture.
 
 ## Rejected: Secret Hunter (secrethunter.io)
 Investigated as an extra source; not pursued. Its `/jobs/search` endpoint has no public API - the

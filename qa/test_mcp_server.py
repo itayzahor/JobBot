@@ -90,7 +90,7 @@ async def main() -> None:
 
         print("Discovery (what Claude sees when it connects):")
         tools = {t.name for t in (await session.list_tools()).tools}
-        expected = {"search_jobs", "get_job", "mark_applied", "move_to_process", "add_note", "get_stats",
+        expected = {"search_jobs", "get_job", "add_job", "mark_applied", "move_to_process", "add_note", "get_stats",
                     "get_profile", "suggest_profile_update"}
         check(tools == expected, f"tools listed: {sorted(tools)}")
         prompts = {p.name for p in (await session.list_prompts()).prompts}
@@ -154,6 +154,29 @@ async def main() -> None:
         print("get_stats:")
         stats = payload(await session.call_tool("get_stats", {}))
         check(stats["applied_all_time"] == 3 and stats["in_process"] == 3, f"counts: {stats}")
+
+        print("add_job:")
+        posting = "Build data pipelines in Python and SQL for our analytics platform. " * 8
+        added = payload(await session.call_tool("add_job", {"title": "Data Engineer", "company": "Initech",
+                                                            "description": posting}))
+        row = db_row(added["job_id"])
+        check(added["result"] == "ok" and row["status"] == "new" and row["url"] is None and row["site"] == "manual",
+              "a job with no link is added to New (site=manual, no url)")
+        again = payload(await session.call_tool("add_job", {"title": "data engineer ", "company": "INITECH"}))
+        check(again["job_id"] == added["job_id"] and again["result"] == "new", "same company + title again -> not duplicated")
+        copy = payload(await session.call_tool("add_job", {"title": "Data Engineer", "company": "Initech Ltd",
+                                                           "url": "https://jobs.example.com/initech/77", "description": posting}))
+        check(copy["job_id"] == added["job_id"], "the same posting under a link is matched by content")
+        linked = payload(await session.call_tool("add_job", {
+            "title": "QA Engineer", "company": "Hooli",
+            "url": "https://www.linkedin.com/jobs/search/?currentJobId=4123456789&keywords=qa"}))
+        check(db_row(linked["job_id"])["url"] == "https://www.linkedin.com/jobs/view/4123456789",
+              "a LinkedIn link is rewritten to the scraper's form")
+        check((await session.call_tool("add_job", {"title": " ", "company": "Hooli"})).is_error, "missing title is an error")
+        applied = payload(await session.call_tool("add_job", {"title": "AI Engineer", "company": "Wix",
+                                                              "url": "https://example.com/Wix/AI-Engineer"}))
+        check(applied["result"] == "process" and "process" in applied["message"],
+              "a job already being tracked is reported, not duplicated")
 
         print("interview_prep prompt:")
         prep = await session.get_prompt("interview_prep", {"company": "Lightricks"})

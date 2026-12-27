@@ -13,11 +13,14 @@ The two modes differ in what a bullet edit means:
   (a warning, not an error) and blocks.json is untouched.
 """
 
+import io
 import os
+import re
 import shutil
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, render_template, request, send_file
+from pypdf import PdfReader, PdfWriter
 
 from jobbot import db, paths
 from jobbot.resume import content, job_resumes, render
@@ -95,11 +98,38 @@ def _save_to_downloads(pdf: Path) -> tuple[str | None, str | None]:
     return str(target), None
 
 
+@bp.app_context_processor
+def _transcript_available():
+    """Whether to offer "Download with transcript" (only when data/resume/transcript.pdf exists)."""
+    if request.blueprint == "resume":
+        return {"has_transcript": paths.RESUME_TRANSCRIPT_PATH.exists()}
+    return {}
+
+
+def _with_transcript(pdf: Path) -> io.BytesIO:
+    """One PDF: the resume page(s), then every page of the transcript."""
+    writer = PdfWriter()
+    for part in (pdf, paths.RESUME_TRANSCRIPT_PATH):
+        writer.append(PdfReader(part))
+    out = io.BytesIO()
+    writer.write(out)
+    out.seek(0)
+    return out
+
+
 def _pdf_response(pdf: Path):
+    """Serve a resume PDF. ?download=1 makes it an attachment; ?transcript=1 appends the
+    academic transcript after the resume, for applications that take a single upload."""
     if not pdf.exists():
         abort(404, "No PDF yet - press Save first.")
     name = content.load_blocks()["fixed"]["name"]
-    return send_file(pdf, mimetype="application/pdf", as_attachment=request.args.get("download") == "1",
+    download = request.args.get("download") == "1"
+    if request.args.get("transcript") == "1":
+        if not paths.RESUME_TRANSCRIPT_PATH.exists():
+            abort(404, f"No transcript - put it at {paths.RESUME_TRANSCRIPT_PATH}.")
+        return send_file(_with_transcript(pdf), mimetype="application/pdf", as_attachment=download,
+                         download_name=f"{name} - Resume and Transcript.pdf")
+    return send_file(pdf, mimetype="application/pdf", as_attachment=download,
                      download_name=f"{name}.pdf")
 
 
@@ -119,7 +149,8 @@ def preview():
 
 # Sidebar group names that differ from their pool group's name (same map as the editor's).
 _GROUP_ALIASES = {"Databases": "Data", "Languages": "Programming", "Programming Languages": "Programming",
-                  "Testing": "Development Tools"}
+                  "Backend": "Backend & Frontend", "Frontend": "Backend & Frontend", "Testing": "Developer Tools",
+                  "Development Tools": "Developer Tools", "AI-Assisted Development": "Developer Tools"}
 
 
 @bp.route("/resume/pool/add", methods=["POST"])
@@ -265,13 +296,14 @@ def job_save(job_id):
 
     now = job_resumes.now()
     record["selection"] = selection
-    # The three About Me cards (strengths / personal / main) and which one is on the resume -
-    # kept so the user's edits to the versions not in use survive a reload.
-    if payload.get("about_style") in ("strengths", "personal", "main"):
+    # The About Me cards (ownership / growth / fixed, older drafts' strengths / personal, and main)
+    # and which one is on the resume - kept so edits to the versions not in use survive a reload.
+    style_ok = lambda k: isinstance(k, str) and re.fullmatch(r"[a-z_]{1,20}", k) is not None
+    if style_ok(payload.get("about_style")):
         record["about_style"] = payload["about_style"]
     if isinstance(payload.get("about_texts"), dict):
         record["about_texts"] = {k: v for k, v in payload["about_texts"].items()
-                                 if k in ("strengths", "personal", "main") and isinstance(v, str)}
+                                 if style_ok(k) and isinstance(v, str)}
     record["created_at"] = record["created_at"] or now
     record["updated_at"] = now
     if payload.get("approve"):

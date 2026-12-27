@@ -11,7 +11,8 @@ from datetime import date, datetime, timezone
 from flask import Flask, jsonify, redirect, render_template, request, url_for
 from markupsafe import Markup, escape
 
-from jobbot import config, db, gmail_suggestions, pipeline, scrape_state
+from jobbot import config, db, gmail_suggestions, manual_jobs, paths, pipeline, scrape_state, skill_gaps
+from jobbot.resume import content as resume_content
 from jobbot.resume import web as resume_web
 
 app = Flask(__name__)
@@ -85,6 +86,15 @@ def _format_posted(job: dict) -> str:
     return f"Added {_format_time_ago(first_seen)}"
 
 
+def _scrape_progress() -> str | None:
+    """What a running scrape is doing ("LinkedIn 3/9"), or None when none is running. Covers both
+    Scrape Now and a scheduled run (another process - it reports through the same progress file)."""
+    label = scrape_state.get_progress()
+    if label is None and _scraping_in_progress:
+        return "Starting…"  # this app's run, before its first progress write
+    return label
+
+
 def _run_scrape_in_background() -> None:
     global _scraping_in_progress
     try:
@@ -116,7 +126,7 @@ def dashboard():
         "dashboard.html",
         jobs=jobs,
         last_scraped=last_scraped,
-        scraping=_scraping_in_progress,
+        scrape_progress=_scrape_progress(),
         # When this page was built, in first_seen's format - /scrape_status counts jobs added after it
         loaded_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         default_max_age_days=config.MAX_JOB_AGE_DAYS,
@@ -222,7 +232,7 @@ def reopen(job_id):
 @app.route("/scrape", methods=["POST"])
 def scrape_now():
     global _scraping_in_progress
-    if not _scraping_in_progress:
+    if _scrape_progress() is None:  # not already running here or as a scheduled run
         _scraping_in_progress = True
         threading.Thread(target=_run_scrape_in_background, daemon=True).start()
     return redirect(url_for("dashboard"))
@@ -230,7 +240,8 @@ def scrape_now():
 
 @app.route("/scrape_status")
 def scrape_status():
-    """Polled by the New page instead of reloading itself: whether a Scrape Now run is still going,
+    """Polled by the New page instead of reloading itself: what a running scrape is doing (null when
+    none is),
     and how many jobs reached New since the page was loaded (`since`, UTC, first_seen's format) -
     so the page can offer "N new jobs · Show them" without closing what the user has open."""
     since = request.args.get("since", "")
@@ -239,7 +250,7 @@ def scrape_status():
         "SELECT COUNT(*) FROM jobs WHERE status = 'new' AND first_seen > ?", (since,)
     ).fetchone()[0]
     conn.close()
-    return jsonify(scraping=_scraping_in_progress, new_since=new_since,
+    return jsonify(progress=_scrape_progress(), new_since=new_since,
                    last_scraped=_format_time_ago(scrape_state.get_last_scrape_time()))
 
 
@@ -257,46 +268,18 @@ def clear_old():
     return redirect(url_for("dashboard"))
 
 
-_LINKEDIN_JOB_ID = re.compile(r"linkedin\.com/.*?(?:jobs/view/(?:[^/?]*-)?|currentJobId=)(\d{6,})")
 _STATUS_TAB = {"new": "New", "applied": "Applied", "process": "Processes", "closed": "Closed"}
-
-
-def _normalize_job_url(url: str) -> tuple[str, str]:
-    """(url, site) for a job added by hand. A LinkedIn link is rewritten to the exact form the
-    scraper stores (https://www.linkedin.com/jobs/view/<id>), whatever page it was copied from
-    (search results, a tracking-laden share link), so the same job found by a later scrape is
-    recognized as a duplicate instead of showing up twice."""
-    m = _LINKEDIN_JOB_ID.search(url)
-    if m:
-        return f"https://www.linkedin.com/jobs/view/{m.group(1)}", "linkedin"
-    return url, "indeed" if "indeed." in url.lower() else "manual"
 
 
 @app.route("/add_job", methods=["POST"])
 def add_job():
-    """A job the scraper didn't find, filled in by hand. Lands on New like any scraped job (so it
-    can be tailored, applied to and tracked), skipping the filter - adding it means you already
-    want it. If it's already in the DB but was hidden (rejected by the filter, deleted, expired),
-    it's brought back to New."""
-    form = {k: (request.form.get(k) or "").strip() for k in ("url", "title", "company", "location", "description")}
-    if not (form["url"] and form["title"] and form["company"]):
+    """A job the scraper didn't find, filled in by hand (the link is optional) - see manual_jobs.py.
+    Redirects to New with a notice: added, brought back from hidden, or which tab it's already on."""
+    form = {k: request.form.get(k) or "" for k in ("url", "title", "company", "location", "description")}
+    if not (form["title"].strip() and form["company"].strip()):
         return redirect(url_for("dashboard", added="missing"))
-    url, site = _normalize_job_url(form["url"])
-    job = {**form, "url": url, "site": site, "decision": "yes", "reason": db.MANUAL_REASON,
-           "location": form["location"] or None, "description": form["description"] or None}
     conn = db.get_connection()
-    job_id = db.hash_url(url)
-    if db.insert_job(conn, job):
-        result = "ok"
-    else:
-        status = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()[0]
-        if status in ("rejected", "deleted"):
-            db.update_status(conn, job_id, "new")
-            conn.execute("UPDATE jobs SET reason = ? WHERE id = ?", (db.MANUAL_REASON, job_id))
-            conn.commit()
-            result = "restored"
-        else:
-            result = status  # already new / applied / process / closed - say where it is
+    job_id, result = manual_jobs.add_job(conn, **form)
     conn.close()
     return redirect(url_for("dashboard", added=result) + f"#job-{job_id}")
 
@@ -365,8 +348,36 @@ def notes(job_id):
     return _redirect_back(default="processes")
 
 
-def main() -> None:
+@app.route("/skills")
+def skills():
+    """Skills the jobs applied to ask for and the user lacks, ranked (skill_gaps.py)."""
+    pool = resume_content.load_blocks()["skill_pool"] if paths.RESUME_BLOCKS_PATH.exists() else []
+    conn = db.get_connection()
+    ranked = skill_gaps.ranking(conn, pool)
+    applications = conn.execute("SELECT COUNT(DISTINCT job_id) FROM skill_gaps").fetchone()[0]
+    conn.close()
+    by = lambda *statuses: [s for s in ranked if s["status"] in statuses]
+    undecided = by("")
+    return render_template(
+        "skills.html", applications=applications, statuses=skill_gaps.STATUSES,
+        open_sections=[("Learning", by("learning")), ("To learn", by("learn")),
+                       ("Not decided", [s for s in undecided if s["jobs"] > 1])],
+        closed_sections=[("Asked for only once", [s for s in undecided if s["jobs"] == 1]),
+                         ("Have it", by("have")), ("Ignored", by("ignore"))])
+
+
+@app.route("/skills/status", methods=["POST"])
+def skill_status():
+    name = request.form.get("name", "").strip()
+    if name:
+        conn = db.get_connection()
+        skill_gaps.set_status(conn, name, request.form.get("status", ""))
+        conn.close()
+    return redirect(url_for("skills"))
+
+
+def main(port: int = 5000) -> None:
     # use_reloader=False: the debug reloader spawns a second process, which would double-fire
     # any background thread started from a request (like /scrape) - not just wasteful, it would
     # race two concurrent pipeline runs against the same DB.
-    app.run(debug=True, use_reloader=False)
+    app.run(port=port, debug=True, use_reloader=False)
