@@ -886,6 +886,10 @@ can't tell when text overflows the page, and the Slides print path had lost the 
   on any resume, like a chosen project's fillers; they still show under Developer Tools.
   A sixth group, Networking (TCP/IP, UDP, HTTP, DNS - basic, from the course), and "REST APIs" show
   only when the posting asks; Networking sits just above Developer Tools.
+  **Leftover space -> AI group** (user, 2026-12-27; `tailor._fill_ai_group`, after `_fit`): with
+  JobBot on the resume, the missing ones of LLM APIs, AI Agents, Prompt Engineering (that order) are added, all
+  or none, if the page still passes its checks; then Computer Vision the same way when ScanMate is
+  on it too. A new AI group goes just above Developer Tools.
   **Length limit:** the line over Languages may not be lower than the Military Service line
   (`render.py` refuses it, so Save does too; the fit badge shows it). Cut order: extras, role,
   related, asked; never core (GitHub is no longer core: Git is enough, GitHub shows only when the

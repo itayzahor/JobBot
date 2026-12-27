@@ -28,6 +28,7 @@ The model sees only the verified parts of the profile - "Pending review" (unveri
 the private interview stories are cut out before the call.
 """
 
+import copy
 import re
 import tempfile
 
@@ -60,6 +61,10 @@ AI_GROUP, WEB_GROUP, TOOLS_GROUP = "AI & Machine Learning", "Backend & Frontend"
 AI_ORDER = (AI_GROUP, "Programming", WEB_GROUP, "Data", TOOLS_GROUP)
 DATA_ORDER = ("Programming", "Data", AI_GROUP, WEB_GROUP, TOOLS_GROUP)
 DEFAULT_ORDER = ("Programming", WEB_GROUP, "Data", AI_GROUP, TOOLS_GROUP)
+# Leftover sidebar space gets an AI group (user, 2026-12-27): these 3 when JobBot is on the resume
+# and all 3 fit, then Computer Vision (a ScanMate skill) when ScanMate is on it and it fits too.
+AI_FILL = ("LLM APIs", "AI Agents", "Prompt Engineering")
+AI_FILL_MORE = "Computer Vision"
 FIRST_ITEMS = ("Java", "Claude Code")  # always first in their group (Java: the interview language)
 # The frontend / mobile side of Backend & Frontend; everything else in that group counts as backend.
 FRONTEND_SKILLS = ("React", "React Native", "HTML/CSS", "Streamlit", "Android (Java)", "MVVM", "Room", "Retrofit")
@@ -547,6 +552,47 @@ def _fit(selection: dict, drop_order: dict, blocks: dict, notes: list[str], drop
     raise RuntimeError("Couldn't make the draft fit on one page")
 
 
+def _fits(selection: dict, blocks: dict) -> bool:
+    """Does this selection pass every render check (page, sidebar length...)?"""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            render.render(content.assemble(selection, blocks), Path(tmp) / "draft.pdf")
+            return True
+        except render.ResumeCheckError:
+            return False
+
+
+def _fill_ai_group(selection: dict, blocks: dict, reasons: dict) -> None:
+    """Use leftover sidebar space for AI skills (user, 2026-12-27): with JobBot on the resume, add
+    the missing AI_FILL skills - all of them or none - then AI_FILL_MORE with ScanMate on it. Each
+    step is kept only if the page still passes its checks. Runs after _fit, on a fitting draft."""
+    on_resume = {p["id"] for p in selection["projects"]}
+    if "jobbot" not in on_resume:
+        return
+    pool_index = {i: n for n, i in enumerate(i for g in blocks["skill_pool"] for i in g["items"])}
+    steps = [list(AI_FILL)] + ([[AI_FILL_MORE]] if "scanmate" in on_resume else [])
+    for step in steps:
+        on_sidebar = {i for g in selection["skills"] for i in g["items"]}
+        add = [i for i in step if i not in on_sidebar and i in pool_index]
+        if not add:
+            continue
+        trial = copy.deepcopy(selection)
+        group = next((g for g in trial["skills"] if g["group"] == AI_GROUP), None)
+        if group is None:
+            group = {"group": AI_GROUP, "items": []}
+            # New group goes where AI sits in the default order: above Developer Tools and
+            # coursework-at-the-end, below the rest.
+            at = next((n for n, g in enumerate(trial["skills"]) if g["group"] == TOOLS_GROUP
+                       or (g["group"] == COURSEWORK_GROUP and n > 0)), len(trial["skills"]))
+            trial["skills"].insert(at, group)
+        group["items"] += add  # after what's there, in AI_FILL's order (user, 2026-12-27)
+        if not _fits(trial, blocks):
+            return
+        selection["skills"] = trial["skills"]
+        for item in add:
+            reasons[item] = {"layer": "extra", "because": "leftover space - AI skills from your projects"}
+
+
 def draft_for_job(job: dict) -> dict:
     """Draft a resume for `job` ({title, company, description, ...}).
 
@@ -582,6 +628,7 @@ def draft_for_job(job: dict) -> dict:
     extras = {k for k, v in skill_reasons.items() if isinstance(v, dict) and v.get("layer") == "extra"}
     # Trimming can leave a one-item group: now only drop lone extras (adding could overflow again).
     _fix_lonely_groups(selection["skills"], blocks, set(), extras, may_add=False)
+    _fill_ai_group(selection, blocks, skill_reasons)
     on_sidebar = {i for g in selection["skills"] for i in g["items"]}
     skill_reasons = {k: v for k, v in skill_reasons.items() if k in on_sidebar}
 

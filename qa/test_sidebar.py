@@ -126,6 +126,47 @@ def main():
         fitted = tailor._fit(selection, drop_order, BLOCKS, [], reasons.pop("_extras_order"), reasons)
         check("a draft that's too long is trimmed to the line", sum(len(g["items"]) for g in fitted["skills"]) < before)
 
+    # Leftover space -> an AI group (AI_FILL with JobBot on the resume, then Computer Vision with ScanMate).
+    ai_pool = ["LLM APIs", "Prompt Engineering", "MCP", "AI Agents", "Computer Vision"]  # not AI_FILL's order
+    ai_blocks = dict(BLOCKS, projects=[{"id": i, "title": f"{i} – x", "bullets": ["A bullet."] * 2, "skills": [], "fillers": []}
+                                       for i in ("jobbot", "scanmate", "demo")],
+                     skill_pool=[{"group": AI, "items": ai_pool}] + BLOCKS["skill_pool"][1:])
+    # The example resume's sidebar has little room: "lean" = Developer Tools (+ `prog` Programming items).
+    lean = lambda *ids, prog=(): {
+        "about": EXAMPLE["about"], "projects": [{"id": i, "bullets": ["A bullet."] * 2} for i in ids],
+        "skills": [{"group": PROG, "items": list(prog)}] * bool(prog) + [{"group": TOOLS, "items": ["Claude Code", "Git"]}]}
+    ai_items = lambda sel: next((g["items"] for g in sel["skills"] if g["group"] == AI), [])
+
+    sel, why = lean("scanmate", "jobbot"), {}
+    tailor._fill_ai_group(sel, ai_blocks, why)
+    check("lean sidebar + JobBot + ScanMate -> AI group with the 3, then Computer Vision, above Developer Tools",
+          ai_items(sel) == ["LLM APIs", "AI Agents", "Prompt Engineering", "Computer Vision"]
+          and [g["group"] for g in sel["skills"]] == [AI, TOOLS] and why["AI Agents"]["layer"] == "extra")
+    sel = lean("demo", "jobbot")
+    tailor._fill_ai_group(sel, ai_blocks, {})
+    check("JobBot without ScanMate -> just the 3", ai_items(sel) == list(tailor.AI_FILL))
+    sel = lean("scanmate", "demo")
+    tailor._fill_ai_group(sel, ai_blocks, {})
+    check("no JobBot -> no AI group", ai_items(sel) == [])
+    sel = lean("jobbot", "scanmate")
+    sel["skills"].insert(0, {"group": AI, "items": ["MCP", "AI Agents"]})
+    tailor._fill_ai_group(sel, ai_blocks, {})
+    check("an AI group already there keeps its items and gets the missing ones after them",
+          ai_items(sel) == ["MCP", "AI Agents", "LLM APIs", "Prompt Engineering", "Computer Vision"])
+
+    # Fill the sidebar step by step: the 3 come all together or not at all, and they never break the limit.
+    added = set()
+    for n in range(40):
+        sel = lean("jobbot", "scanmate", prog=[f"Skill {k}" for k in range(n)])
+        if not tailor._fits(sel, ai_blocks):
+            break
+        tailor._fill_ai_group(sel, ai_blocks, {})
+        added.add(len(ai_items(sel)))
+        if not tailor._fits(sel, ai_blocks):
+            added.add("broke the limit")
+    check(f"sidebar filling up -> AI items added go 4, 3, 0 and never break the limit (saw {sorted(added, key=str)})",
+          added == {0, 3, 4})
+
     print(f"\n{'ALL PASSED' if not FAILURES else f'{len(FAILURES)} FAILED'}")
     sys.exit(1 if FAILURES else 0)
 
