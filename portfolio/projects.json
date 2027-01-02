@@ -1004,6 +1004,243 @@
       "dot": 0.2083
     },
     {
+      "id": "small_claims",
+      "name": "Small Claims Agent",
+      "subtitle": "From a story to a legal claim, in Hebrew",
+      "short_name": "Small Claims Agent",
+      "skills": [
+        "Python",
+        "AI Agents",
+        "OpenAI API",
+        "Prompt Engineering",
+        "LLM Evaluation",
+        "Pydantic",
+        "Streamlit",
+        "pytest"
+      ],
+      "tagline": "Tell it what happened in plain Hebrew, and it interviews you and drafts a claim for small claims court.",
+      "start": "2026-11",
+      "end": "2026-11",
+      "size": "medium",
+      "dot": 0.2083,
+      "featured": false,
+      "role": "Solo, a one-week build",
+      "why": {
+        "label": "The assignment",
+        "goal": "In one week, build an AI agent that interviews someone with no legal background and drafts their small claims lawsuit.",
+        "text": "It had to talk in Hebrew, notice what's missing without flooding people with questions, and end with an editable claim in the structure the court expects. A perfect legal assistant wasn't the point. How the agent handles missing details, edge cases and its own mistakes was.",
+        "timeline": [
+          {
+            "when": "Day 1",
+            "title": "The interview",
+            "text": "What each type of claim needs, as code. Then the first working conversation."
+          },
+          {
+            "when": "Day 2",
+            "title": "A full claim",
+            "text": "Drafting, review, uploads and Word/PDF export. Then the first cost cuts."
+          },
+          {
+            "when": "Day 3",
+            "title": "The law",
+            "text": "What each legal ground requires, and sending the drafter only the ones that fit."
+          },
+          {
+            "when": "Day 4",
+            "title": "Testing",
+            "text": "One command to check every test conversation, and fixes for what it found."
+          },
+          {
+            "when": "Day 5",
+            "title": "Better answers",
+            "text": "The inference step, and a stronger model for reading what people say."
+          },
+          {
+            "when": "Day 6",
+            "title": "Finishing",
+            "text": "Last fixes from manual testing, and a one-page explainer."
+          }
+        ]
+      },
+      "features": [
+        "Interviews you in plain Hebrew, one question at a time",
+        "Reads uploaded receipts and contracts and fills in the facts",
+        "Spots a case that belongs in another court and says so",
+        "Writes the claim as Word or PDF, with what's left to do before filing"
+      ],
+      "links": [
+        {
+          "label": "GitHub",
+          "url": "https://github.com/itayzahor/small-claims-agent"
+        }
+      ],
+      "demo": {
+        "video": "interview.mp4",
+        "poster": "interview-poster.jpg",
+        "caption": "A made-up case: a plumber's repair failed and the leak came back. The side panel tracks what's still missing. Replayed from a saved run, with the waiting cut short."
+      },
+      "pipeline": {
+        "intro": "The AI handles the language, the code stays in control. Each model call (tinted) has one narrow job, and plain Python decides what happens next.",
+        "stages": [
+          {
+            "title": "Interview loop · every turn",
+            "steps": [
+              {
+                "name": "Extractor",
+                "tech": "LLM",
+                "highlight": true,
+                "note": "Turns a message, receipt or contract into an update: only what's new or corrected."
+              },
+              {
+                "name": "Case file",
+                "tech": "Data",
+                "note": "Everything known so far. IDs, phones, dates and amounts are checked before they go in."
+              },
+              {
+                "name": "Gap analyzer",
+                "tech": "Python",
+                "note": "Decides what's missing and what to ask first. Stops a case over the limit or in the wrong court."
+              },
+              {
+                "name": "Inference",
+                "tech": "LLM",
+                "highlight": true,
+                "note": "Legal facts only: does the story already answer the next question?"
+              },
+              {
+                "name": "Interviewer",
+                "tech": "LLM",
+                "highlight": true,
+                "note": "Phrases one question and why the law needs it. It doesn't choose the topic."
+              }
+            ],
+            "loops": [
+              {
+                "from": 3,
+                "to": 1,
+                "label": "Answer found: no need to ask"
+              },
+              {
+                "from": 4,
+                "to": 0,
+                "label": "One question in plain Hebrew, and your answer starts the next turn"
+              }
+            ],
+            "next": "Nothing is missing"
+          },
+          {
+            "title": "Drafting · once, after you approve",
+            "steps": [
+              {
+                "name": "Summary",
+                "tech": "Python",
+                "note": "You see everything collected, then approve or correct it. Nothing is drafted before that."
+              },
+              {
+                "name": "Drafter",
+                "tech": "LLM",
+                "highlight": true,
+                "note": "Writes the facts, the legal argument and the request. Code builds the fixed parts."
+              },
+              {
+                "name": "Quality check",
+                "tech": "Python + LLM",
+                "highlight": true,
+                "note": "Code checks amounts, dates, laws and attachments. A model checks the reasoning and the Hebrew."
+              },
+              {
+                "name": "Export",
+                "tech": "Word · PDF · ZIP",
+                "note": "The claim with its attachments, plus the fee, what's left to fill in and how to file."
+              }
+            ],
+            "loops": [
+              {
+                "from": 2,
+                "to": 1,
+                "label": "At most one revision"
+              }
+            ]
+          }
+        ],
+        "base": [
+          {
+            "name": "Legal knowledge base",
+            "tech": "Data",
+            "note": "The full text of 19 laws (1,019 sections), 15 legal grounds, the court's rules, and the 64 details a claim can need. It feeds the interview, the drafter and the quality check."
+          },
+          {
+            "name": "Evaluations",
+            "tech": "Python",
+            "note": "10 scripted conversations test the AI, and 302 unit tests cover the code."
+          }
+        ]
+      },
+      "challenges": [
+        {
+          "skill": "Cost and quality",
+          "title": "The best result for the least money",
+          "problem": "The hardest part of the week. Strong models gave good claims but cost too much. Cheaper ones missed facts people had clearly stated.",
+          "solution": "I logged the cost of every model call, then decided for each part separately:",
+          "steps": [
+            {
+              "name": "Interviewer: cheaper",
+              "detail": "Phrasing one question doesn't need a strong model. Its cost dropped from $0.040 to $0.006 per conversation."
+            },
+            {
+              "name": "Extractor: cheaper, then back up",
+              "detail": "The small model passed about 6 of 10 test conversations, a stronger one passed 8. Worth about $0.08 more per claim."
+            },
+            {
+              "name": "Reviewer: the cheaper model cost more",
+              "detail": "It used about 9 times the reasoning tokens and asked for extra rewrites, so I kept the strong one."
+            },
+            {
+              "name": "Send less",
+              "detail": "The extractor returns only changes, not the whole case, and its fixed instructions are cached."
+            }
+          ],
+          "result": "In the last test run, a full claim cost $0.17 to $0.34, from the first message to the finished document."
+        },
+        {
+          "skill": "Agent design",
+          "title": "It asked what people had already answered",
+          "problem": "The law needs facts nobody states in legal terms. Someone writes \"I asked him to fix it properly and he refused\", and the agent then asks whether the plumber got a chance to fix it.",
+          "solution": "This started as one more rule in the extractor's prompt, and it kept being missed among dozens of others. I moved it to its own small step. When the next question is one of five such legal facts, a model first looks for the answer in the story. It can conclude \"yes\" or \"not sure\", never \"no\", and the basis is shown for approval.",
+          "result": "It runs about once for every 60 extractor calls, so a strong model is affordable there."
+        },
+        {
+          "skill": "Grounding",
+          "title": "It can't invent a law",
+          "problem": "A language model will happily cite a law that doesn't exist, and in a court document that's the worst mistake it can make.",
+          "solution": "The model never writes a citation. It picks from a list of 15 legal grounds, and the code adds the exact law and section. The full text of 19 laws is stored with the project, and tests check every citation against it. Amounts and dates are checked too: if one isn't in the case file, the draft goes back.",
+          "images": [
+            {
+              "src": "claim-1.png",
+              "caption": "Page 1: the parties, the facts and the attempts to settle"
+            },
+            {
+              "src": "claim-2.png",
+              "caption": "Page 2: the legal argument, each point under its law"
+            }
+          ],
+          "result": "Checking against the real text also caught mistakes in my own first list, including four wrong years."
+        },
+        {
+          "skill": "Evaluation",
+          "title": "Every bug became a test",
+          "problem": "The same conversation never comes out the same twice, and fixing one prompt can quietly break another case.",
+          "solution": "I wrote 10 scripted conversations with made-up people: a broken product, a failed repair, a rental deposit, someone who changes their mind halfway, and two cases that belong in another court. One command runs them all and checks the outcome, never the wording. When I found a bug by hand, it became a check.",
+          "result": "The last run of all 10 passed 8. I fixed the other two and they passed on their own, but I didn't run the full set again."
+        }
+      ],
+      "card_emphasis": [
+        "one question at a time",
+        "receipts and contracts"
+      ],
+      "next": "Before real people use it, a lawyer should review every legal ground, and the laws should come from the official source instead of Wikisource."
+    },
+    {
       "id": "voice_tutor",
       "name": "Voice Tutor",
       "subtitle": "Spanish conversation practice",
@@ -1023,7 +1260,34 @@
       "size": "small",
       "featured": false,
       "role": "Solo, a 4-hour build",
-      "summary": "A voice conversation partner for one learner: an English speaker with elementary (A2) Spanish, ordering food at a tapas bar in Madrid. You hold a button and speak; Whisper transcribes it, a gpt-4o-mini waiter answers in simple Spanish, and the browser reads the reply aloud while highlighting each word. The interesting part wasn't connecting the models; it was the decisions that make a beginner keep talking.",
+      "summary": "You hold a button and speak. Whisper transcribes it, a gpt-4o-mini waiter answers in simple Spanish, and the browser reads the reply aloud while highlighting each word.",
+      "why": {
+        "label": "The assignment",
+        "goal": "In four hours, build a voice assistant that helps a beginner practice Spanish.",
+        "text": "One learner, an English speaker with elementary (A2) Spanish, and one real situation: ordering food at a tapas bar in Madrid. The scope was small on purpose, with no accounts, no database and no live audio stream, so the time could go into the conversation itself.",
+        "timeline": [
+          {
+            "when": "Start",
+            "title": "The plan",
+            "text": "The goal, the learner, and what to leave out."
+          },
+          {
+            "when": "1h 20m",
+            "title": "It talks",
+            "text": "A first working waiter: you speak, he answers."
+          },
+          {
+            "when": "3h 35m",
+            "title": "It helps",
+            "text": "The restaurant scene, tap-a-word and translation, and the write-up."
+          },
+          {
+            "when": "4h 15m",
+            "title": "Finishing",
+            "text": "Fixes to the voices and the word highlighting, and a demo video."
+          }
+        ]
+      },
       "features": [
         "Talk to the waiter by holding one button",
         "Tap any word for its meaning and pronunciation",
@@ -1160,7 +1424,12 @@
       "size": "small",
       "featured": false,
       "role": "Solo, a 1-hour data task",
-      "summary": "A data task set at a fictional payments company. A merchant pulled its own dashboard, saw its deposit approval rate drop after 1 June, and wanted an explanation and a cost within the week. The material: three months of raw payment attempts, route reference data, exchange rates, the ops team's change log and the merchant's own export. The deliverable: a one-page memo for a non-technical account manager, and a script that reproduces every number in it.",
+      "why": {
+        "label": "The assignment",
+        "goal": "In one hour, find out why a merchant's approval rate dropped, what it cost, and what to tell them.",
+        "text": "The task is set at a fictional payments company whose client is threatening to leave. I got three months of raw payment attempts, reference data, the ops team's change log and the merchant's own export. The result had to be a one-page memo for a non-technical account manager, with code that reproduces every number."
+      },
+      "features_title": "What I did",
       "features": [
         "Reproduced the merchant's dashboard from raw logs, to the row",
         "Separated a harmless mix effect from one real failure",
@@ -1312,7 +1581,12 @@
       "size": "small",
       "featured": false,
       "role": "Solo, a QA automation task",
-      "summary": "A QA automation task in two parts. First, automate a lead-capture form on a public demo site with Playwright: fill it, change a dropdown, screenshot it, submit, and confirm the thank-you page. Second, review a mock-up of a billing widget for a global SaaS company: find the problems, write test cases, and propose a fix for the worst one.",
+      "why": {
+        "label": "The assignment",
+        "goal": "Automate a web form from start to finish, then review a payment form and propose a fix for its worst problem.",
+        "text": "The first part was a lead-capture form on a public demo site: fill it, change a dropdown, take a screenshot, submit it, and confirm the thank-you page. The second was a mock-up of a billing form for a global SaaS company: find the problems, rank them and write test cases."
+      },
+      "features_title": "What I did",
       "features": [
         "Page objects in TypeScript, with locators chosen by accessible label",
         "Asserts the submitted data, not just that a page loaded",
