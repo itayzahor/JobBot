@@ -1145,9 +1145,10 @@ inside `site/itayzahor/`, never from the JobBot root.
     company's name, brief PDF and mock-up from every commit. The paid one-week Rust/Tauri
     contract is up as "Desktop Dictation App": client-owned code, so no repo link (links are
     optional now), no client name, no product screenshots, and a `status` note offering a
-    walkthrough instead. **Pending:** the small-claims lawsuit agent gets a full
-    page once its hiring process ends - first drop the README line naming the company, then
-    make the `small-claims-agent` repo public. Chart `unit: "percent"` prints 0-1 values as %. More options:
+    walkthrough instead. The small-claims lawsuit agent is up as
+    "Small Claims Agent" (done 2027-01-02): `small-claims-agent` is a cleaned public copy, and the
+    original history stays private as `small-claims-agent-original` - never push that one to the
+    public repo. Chart `unit: "percent"` prints 0-1 values as %. More options:
     `demo.image` (a still instead of a video), `screens_frame: "browser"` for desktop screenshots,
     and a resume title ending in "(...)" becomes the page's subtitle.
   - **Arkanoid** (2026-11-29): the pre-AI Java/OOP course game (`github.com/itayzahor/Arkanoid`, no
