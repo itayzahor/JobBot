@@ -46,7 +46,7 @@ REQUIRED = ("id", "tagline", "start", "size", "role", "summary")
 # Optional page blocks, passed to the site as-is (after media paths are resolved)
 BLOCK_KEYS = (# the page's opening: why the project exists (label, bolded goal, background)
               "why",
-              "status", "features",
+              "status", "features", "features_title",
               # one line at the end of the page: what comes next
               "next", "demo", "screens", "screens_frame", "architecture", "pipeline", "conversation",
               "challenges", "stats", "sections",
@@ -94,6 +94,10 @@ def _media_refs(entry: dict) -> list[tuple[dict, str]]:
     for ch in entry.get("challenges") or []:
         for img in ch.get("images") or []:
             refs.append((img, "src"))
+        clip = ch.get("clip") or {}
+        for key in ("video", "poster"):
+            if clip.get(key):
+                refs.append((clip, key))
     return refs
 
 
@@ -130,6 +134,9 @@ def _check_entry(entry: dict, problems: list[str]) -> None:
     why = entry.get("why")
     if why is not None and not (isinstance(why, dict) and why.get("goal") and why.get("text")):
         problems.append(f"{pid}: 'why' needs 'goal' and 'text' (and optionally 'label')")
+    for t in (why.get("timeline") or []) if isinstance(why, dict) else []:
+        if not (t.get("when") and t.get("title") and t.get("text")):
+            problems.append(f"{pid}: each 'why' timeline step needs 'when', 'title' and 'text'")
 
     # Page blocks
     for s in entry.get("sections") or []:
@@ -162,7 +169,13 @@ def _check_entry(entry: dict, problems: list[str]) -> None:
                         problems.append(f"{pid}: chart row '{row.get('label')}' needs '{k}' between 0 and 1")
     pipe = entry.get("pipeline")
     if pipe:
-        for st in (pipe.get("steps") or []) + (pipe.get("branches") or []):
+        stages = pipe.get("stages") or []
+        for stage in stages:
+            n = len(stage.get("steps") or [])
+            if any(not 0 <= lp["to"] < lp["from"] < n for lp in stage.get("loops") or []):
+                problems.append(f"{pid}: a loop in '{stage.get('title')}' must go back to an earlier step")
+        for st in [s for stage in stages for s in stage.get("steps") or []] + [
+                n for k in ("steps", "branches", "base") for n in pipe.get(k) or []]:
             if not st.get("name"):
                 problems.append(f"{pid}: a pipeline step/branch needs 'name'")
     conv = entry.get("conversation")
