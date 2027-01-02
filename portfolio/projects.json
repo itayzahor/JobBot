@@ -292,7 +292,11 @@
       "size": "xxlarge",
       "featured": true,
       "role": "Solo project, final degree project",
-      "summary": "ScanMate turns a physical chess game into a digital one with just a phone camera. Point the phone at a real board to capture the position, record a whole game live as it's played, then analyze it with Stockfish or continue it online with a friend. I built all of it: the computer vision models and pipeline, the backend and the mobile app.",
+      "why": {
+        "label": "Why this project",
+        "goal": "Turn a game on a real board into a digital one: any phone, any board, any angle.",
+        "text": "Online games record themselves. On a real board, the game is gone unless someone writes down every move. I love chess, I had never worked with computer vision, and I wanted a final project that wasn't on the usual list, so I pitched my own. I built all of it alone, alongside reserve duty: the vision pipeline, the backend and the mobile app."
+      },
       "links": [
         {
           "label": "Demo video",
@@ -309,8 +313,9 @@
       ],
       "features": [
         "Scan a position from one photo",
-        "Record a live game move by move",
-        "Analyze with Stockfish, play friends online"
+        "Record a live game, move by move, while you play",
+        "Replay it with Stockfish analysis, or export it to Lichess",
+        "Continue any position online against a friend"
       ],
       "demo": {
         "video": "demo.mp4",
@@ -375,9 +380,28 @@
       },
       "challenges": [
         {
+          "skill": "Model training",
+          "title": "The hard part was the data",
+          "problem": "I had never trained a vision model. I started with the first dataset I found, and it was a bad one. Others labeled all 64 squares of the board, which is a lot to get right in every photo.",
+          "solution": "I compared datasets and ways to frame the problem, and settled on two detectors with one job each. Once the four corners are known, the 64 squares are just geometry. I fine-tuned YOLO11 for each on public datasets:",
+          "steps": [
+            {
+              "name": "Board corners",
+              "detail": "About 21,000 training images. mAP50 0.84 on a held-out test set."
+            },
+            {
+              "name": "Pieces",
+              "detail": "12 classes, one per piece and color. About 5,700 training images. mAP50 0.96 on the validation set."
+            }
+          ],
+          "after": "mAP50 scores how well a model finds each object in roughly the right place. 1.0 is perfect.",
+          "result": "Both work on my own board, which wasn't in the training data."
+        },
+        {
+          "skill": "Computer vision",
           "title": "Reading a board from one photo",
-          "problem": "The corner model returns four points in no particular order. To turn them into a chess position I need to know which corner is a1 and which side White sits on, and the second can't be read from the board itself: a chessboard looks the same from both sides.",
-          "solution": "Sort the corners clockwise around their center and straighten the board into a top-down 8×8 grid. a1 is always a dark square, so comparing dark and light squares picks the right corner. For White's side I use a heuristic, the side with more white pawns, and the app has a Flip button for when it guesses wrong. Each piece is then placed by where it stands, a point near the bottom of its box rather than its center, which leans onto the next square when a tall piece is seen at an angle.",
+          "problem": "The corner model returns four points in no order. To get a chess position I need to know which corner is a1 and which side is White's, and a board looks the same from both sides.",
+          "solution": "Sort the corners clockwise and straighten the board into a top-down 8×8 grid. a1 is always a dark square, so comparing square colors narrows it to two corners. The side with more white pawns is taken as White's, and a Flip button fixes a wrong guess. Each piece is placed by where it stands, near the bottom of its box, because tall pieces lean over the next square.",
           "result": "One photo becomes a position the engine can analyze.",
           "images": [
             {
@@ -395,93 +419,77 @@
           ]
         },
         {
-          "title": "The detector isn't reliable frame to frame",
-          "problem": "Across video frames the piece detector sometimes misses a piece, or sees a shadowed one off its square. Reading the whole board fresh on every frame gave a slightly different position every few frames, and no move history can be built on that.",
-          "solution": "Stop re-reading the board. A game starts from a known position, and from then on the only question is what changed since the last confirmed position. Four layers answer it:",
+          "skill": "Real-time tracking",
+          "title": "Neither signal was reliable alone",
+          "problem": "I filmed a game and ran every version against it. The piece detector alone made many mistakes, because it misses pieces from frame to frame. Tracking pixel changes alone failed too: shadows and camera angles look like moves.",
+          "solution": "Combine them. The game starts from a known position, so the only question is what changed since the last confirmed move:",
           "steps": [
             {
-              "name": "Change tracker",
-              "detail": "Compares each of the 64 squares with recent frames and flags the ones that changed. It also fires on hand shadows and light changes, so it only decides when to look."
+              "name": "Pixel changes decide when to look",
+              "detail": "Each of the 64 squares is compared with recent frames."
             },
             {
-              "name": "Detector vs. the last confirmed position",
-              "detail": "The square that went empty is where the move started; the landing square is where a new piece appeared, or a changed square in the case of a capture."
+              "name": "The piece detector decides what moved",
+              "detail": "The square that went empty is the start. The end is where a piece appeared, or a changed square in a capture."
             },
             {
-              "name": "Legal moves only",
-              "detail": "A candidate that isn't a legal move from the current position is dropped."
+              "name": "Only legal moves count",
+              "detail": "Castling moves two pieces at once, so it has its own check."
             },
             {
-              "name": "Confirm twice",
-              "detail": "A move waits as pending and is committed only when the next frame agrees, or when the board settles and the detector still sees it."
+              "name": "Confirm before recording",
+              "detail": "A move stays pending until another frame agrees."
             }
           ],
-          "result": "A mistake in a single frame never reaches the move list."
+          "clip": {
+            "video": "two-moves.mp4",
+            "poster": "two-moves-poster.jpg",
+            "caption": "Two real moves. Each time the hand detector misses a frame and the pipeline guesses wrong (Nh3, then Bb4). Both guesses are dropped before they reach the move list."
+          },
+          "result": "On my own board it recorded full games without a mistake, as long as the hand left the board for about two seconds after each move."
         },
         {
+          "skill": "Performance",
           "title": "Too slow to run on every frame",
-          "problem": "The phone sends about eight frames a second. Running both models and the move logic on every one couldn't keep up, and most frames are useless anyway: a hand over the board, a move half made.",
-          "solution": "A cheap gatekeeper checks every frame before any model runs:",
+          "problem": "The phone sends about eight frames a second. Running both detectors on every one couldn't keep up, and most frames are useless anyway: a hand over the board, or nothing happening.",
+          "solution": "Every frame gets a cheap check first, and is rejected for:",
           "steps": [
             {
               "name": "Blur",
               "detail": "Laplacian variance"
             },
             {
-              "name": "Hand over the board",
+              "name": "A hand over the board",
               "detail": "MediaPipe hand detection"
             },
             {
               "name": "Motion",
-              "detail": "Pixel difference between frames"
-            },
-            {
-              "name": "Camera shake",
-              "detail": "Board corners moved more than 30 px"
+              "detail": "Pixel difference from the previous frame"
             }
           ],
-          "after": "On top of it, a budget: when frames turn from rejected to clean, which is the moment a hand leaves the board, the full pipeline gets a few runs to catch the move. A board that sits still costs only the gatekeeper.",
-          "result": "The expensive models run only when a move can actually be seen."
+          "after": "When frames turn from rejected to clean, usually because a hand just left, the detectors get a few runs to catch the move. While the board sits still, they don't run at all.",
+          "result": "The heavy models run only when there may be a move to see."
         },
         {
-          "title": "Debugging a live pipeline",
-          "problem": "When a recorded game got a move wrong, the cause could be any step of the pipeline, on a frame that was gone a moment later. Print statements weren't enough.",
-          "solution": "I built three tools around the pipeline:",
+          "skill": "Debugging",
+          "title": "Every game recorded worse than the last",
+          "problem": "Long games stopped recording correctly while short ones worked. Then the short ones began to crash too. It got a little worse each time, and it looked like a latency problem.",
+          "solution": "It wasn't the vision at all. The app saved every captured frame on the phone and never deleted it, so the files piled up until scans crashed. Now each frame is deleted once it's used. For the real vision bugs, I built three tools:",
           "steps": [
             {
-              "name": "Single-image debug server",
-              "detail": "Upload a photo and see every stage: corners, the straightened grid, piece detections, the final position. The images in the first card come from it."
+              "name": "Photo debugger",
+              "detail": "Shows every stage for one photo: corners, grid, pieces, final position."
             },
             {
-              "name": "Video replay with overlays",
-              "detail": "Plays a recorded game through the real pipeline, drawing the corners, detected moves, current position and the gatekeeper's verdict on each frame. Pause, step, or start from any position."
+              "name": "Video replay",
+              "detail": "Runs a recorded game through the real pipeline and draws its decisions on each frame."
             },
             {
               "name": "Frame inspector",
-              "detail": "The server can save every frame a real phone sent, with its response. The inspector steps through them one by one to find exactly where a game went wrong."
+              "detail": "Steps through the exact frames a phone sent, with the server's answer to each."
             }
           ],
-          "result": "Every bug could be reproduced from a recording instead of replaying the game by hand.",
-          "images": [
-            {
-              "src": "video-viewer.png",
-              "caption": "Replay tool mid-game: the gatekeeper flags a hand over the board"
-            }
-          ]
-        }
-      ],
-      "stats": [
-        {
-          "value": "0.96",
-          "label": "mAP50, piece detector (12 classes)"
-        },
-        {
-          "value": "0.84",
-          "label": "mAP50, corner detector on a held-out test set"
-        },
-        {
-          "value": "~8 / sec",
-          "label": "frames the phone streams during a live game"
+          "result": "Recording stopped getting worse, and a wrong move can be traced to the frame that caused it."
         }
       ],
       "card_emphasis": [
@@ -495,7 +503,8 @@
         "Record a whole game live: just play, and every move is written down",
         "Replay any game move by move, with Stockfish analysis",
         "Challenge a friend online, or continue a scanned game together"
-      ]
+      ],
+      "next": "It can't yet catch two moves made behind one hand, and I've only tested it on my own board. I'd start by trying newer board-recognition models, then release it on Google Play."
     },
     {
       "id": "cancer_atlas",

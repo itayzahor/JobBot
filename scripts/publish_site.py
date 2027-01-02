@@ -94,6 +94,10 @@ def _media_refs(entry: dict) -> list[tuple[dict, str]]:
     for ch in entry.get("challenges") or []:
         for img in ch.get("images") or []:
             refs.append((img, "src"))
+        clip = ch.get("clip") or {}
+        for key in ("video", "poster"):
+            if clip.get(key):
+                refs.append((clip, key))
     return refs
 
 
